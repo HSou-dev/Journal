@@ -2292,6 +2292,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
       <label class="tx-field" id="txToField" style="display:none;"><span>To</span><select id="txToAccount"></select></label>
       <label class="tx-field" id="txPersonField" style="display:none;"><span>Whose salary?</span><select id="txPerson"><option value="p1">Person 1</option><option value="p2">Person 2</option></select></label>
       <div class="tx-field" id="txCategoryField"><span class="tx-field-label">Category</span><div class="tx-cat-chips" id="txCatChips"></div></div>
+      <div class="tx-field" id="txIncomeLinkField" style="display:none;"><span class="tx-field-label">Counts as planned income</span><select id="txIncomeLink" style="width:100%;"></select><div id="txIncomeLinkHint" style="font-size:11px;color:var(--ink-muted);margin-top:5px;line-height:1.5;"></div></div>
       <div class="tx-field" id="txOneOffLinkField" style="display:none;"><span class="tx-field-label">Counts towards</span><select id="txOneOffLink" style="width:100%;"></select><div id="txOneOffLinkHint" style="font-size:11px;color:var(--ink-muted);margin-top:5px;line-height:1.5;"></div></div>
       <label class="tx-field" id="txInvestField" style="display:none;"><span>Destination investment</span><select id="txInvestment"></select></label>
       <div class="tx-field" id="txAdjDirectionField" style="display:none;"><span class="tx-field-label">Direction</span><div class="tx-cat-chips" id="txAdjDirChips"><div class="tx-cat-chip selected" data-dir="add">+ Add to balance</div><div class="tx-cat-chip" data-dir="subtract">− Subtract from balance</div></div></div>
@@ -2385,7 +2386,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.11.27.01';
+const APP_VERSION = '2026.11.27.02';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -2703,6 +2704,25 @@ function migrateState(s) {
     };
     stampIds(s.expenseOneOffs, 'xo_');
     stampIds(s.incomeOneOffs, 'io_');
+  }
+  {
+    // v2026.11.27.02: a logged non-salary income that exactly matches a planned income one-off
+    // (same month, same amount) is linked to it once, so it stops being counted on top.
+    // Runs once; afterwards links are only changed by the user in the Journal.
+    if (!s._incomeLinkMigrated) {
+      const taken = new Set();
+      (s.transactions || []).forEach(t => { if (t && t.linkedIncome && t.linkedIncome.id) taken.add(t.linkedIncome.id + '|' + t.linkedIncome.month); });
+      (s.transactions || []).forEach(t => {
+        if (!t || t.type !== 'income' || t.category === 'salary' || t.linkedIncome || !t.date) return;
+        const ym = t.date.slice(0, 7);
+        const o = (s.incomeOneOffs || []).find(x => x && x.id && x.month === ym && Math.round(Number(x.amount) || 0) === Math.round(Number(t.amount) || 0) && !taken.has(x.id + '|' + ym));
+        if (!o) return;
+        t.linkedIncome = { id: o.id, month: ym };
+        taken.add(o.id + '|' + ym);
+        (s._txDerivedOneOffs || []).forEach(d => { if (d && d._fromTx === t.id) d._linked = { id: o.id, month: ym }; });
+      });
+      s._incomeLinkMigrated = true;
+    }
   }
 
   // Schema v16: decisions. A DECISION is a question being asked ("should I buy a car,
@@ -4314,6 +4334,48 @@ function addAccountRow(data={}) {
    that fall in the month of the date chosen — linking a November payment to the October
    Diwali budget would be meaningless. Each option reports what is already claimed against
    it, so partial spending is visible at the point of logging rather than only on the sheet. */
+// Planned income occurrences within two months of ym (either side), from the engine's own list,
+// minus those already received by another entry. Shared by the picker and the automatic link.
+function _plannedIncomeNear(ym, exceptTxId) {
+  if (!/^\d{4}-\d{2}$/.test(ym || '')) return [];
+  const p = runProjection({ horizonEnd: shiftMonth(ym, 2) > currentCalendarMonth() ? shiftMonth(ym, 2) : currentCalendarMonth(), scenarios: [] });
+  const lo = shiftMonth(ym, -2), hi = shiftMonth(ym, 2);
+  const taken = new Set((state.transactions || [])
+    .filter(t => t && t.id !== exceptTxId && t.type === 'income' && t.linkedIncome && t.linkedIncome.id)
+    .map(t => t.linkedIncome.id + '|' + t.linkedIncome.month));
+  return (p.plannedIncomeOcc || []).filter(o => o.month >= lo && o.month <= hi && !taken.has(o.id + '|' + o.month));
+}
+function _refreshIncomeLinkPicker(preselect) {
+  const field = document.getElementById('txIncomeLinkField');
+  const sel = document.getElementById('txIncomeLink');
+  const hint = document.getElementById('txIncomeLinkHint');
+  if (!field || !sel) return;
+  const type = (document.getElementById('txType') || {}).value;
+  const chip = document.querySelector('#txCatChips .tx-cat-chip.selected');
+  const cat = chip ? chip.dataset.cat : null;
+  const ym = ((document.getElementById('txDate') || {}).value || '').slice(0, 7);
+  if (type !== 'income' || !cat || cat === 'salary' || !ym) { field.style.display = 'none'; return; }
+  const editingId = window._txEditingId || null;
+  const occ = _plannedIncomeNear(ym, editingId);
+  const val = o => o.id + '|' + o.month;
+  const label = o => escapeHtml(o.note) + ' · ' + o.month + ' · ' + fmtMoney(o.amount);
+  const keep = preselect != null ? preselect : sel.value;
+  sel.innerHTML = '<option value="">No — extra income, on top of the plan</option>' + occ.map(o => '<option value="' + escapeHtml(val(o)) + '">' + label(o) + '</option>').join('');
+  sel.disabled = occ.length === 0;
+  if (keep && occ.some(o => val(o) === keep)) sel.value = keep;
+  else if (!sel.dataset.userTouched) {
+    // Automatic link: same month and exactly the same amount as a planned income.
+    const amt = Number((document.getElementById('txAmount') || {}).value) || 0;
+    const m = occ.find(o => o.month === ym && Math.round(o.amount) === Math.round(amt));
+    sel.value = m ? val(m) : '';
+  }
+  field.style.display = 'block';
+  const chosen = occ.find(o => val(o) === sel.value);
+  hint.textContent = !occ.length ? 'Nothing planned within two months of ' + ym + ', so this adds on top of the plan.'
+    : chosen ? 'Replaces the planned ' + fmtMoney(chosen.amount) + ' (' + chosen.note + ', ' + chosen.month + '): only this entry counts, in the month you received it.'
+    : 'Leave as extra income if this is not something you planned.';
+}
+
 function _refreshOneOffLinkPicker(preselectId) {
   const field = document.getElementById('txOneOffLinkField');
   const sel = document.getElementById('txOneOffLink');
@@ -5617,12 +5679,36 @@ function runProjection(overrides={}) {
       }
     }
   }
-  (state.incomeOneOffs || []).forEach(o => expandOneOff(o, oneOffIncSeries, salaryGrowth, incMul));
+  // Planned income one-offs, expanded once each so every OCCURRENCE (item + month + amount) is
+  // known. This list is the single source for the Journal's "Counts as planned income" picker
+  // and for consuming a planned occurrence when a logged entry is linked to it (v2026.11.27.02).
+  const plannedIncomeOcc = [];
+  (state.incomeOneOffs || []).forEach(o => {
+    const one = new Array(n).fill(0);
+    expandOneOff(o, one, salaryGrowth, incMul);
+    for (let i = 0; i < n; i++) {
+      if (!one[i]) continue;
+      oneOffIncSeries[i] += one[i];
+      plannedIncomeOcc.push({ id: o.id, note: o.note || 'Planned income', month: months[i].iso, amount: one[i] });
+    }
+  });
 // Journal-derived non-salary income (gifts, interest, rewards, other) — one-shot, no repeat.
+  // An entry linked to a planned occurrence REPLACES it: the planned amount is removed from its
+  // month and only the logged amount counts, in the month it was received. Unlinked entries add
+  // on top, as before. (A logged bonus used to be counted on top of the planned bonus.)
   (state._txDerivedOneOffs || []).forEach(o => {
     if (!o || !o.month || !o.amount) return;
     const idx = months.findIndex(m => m.iso === o.month);
     if (idx >= 0) oneOffIncSeries[idx] += o.amount * incMul;
+    const L = o._linked;
+    if (L && L.id && L.month) {
+      const occ = plannedIncomeOcc.find(x => x.id === L.id && x.month === L.month);
+      if (occ && !occ.consumed) {
+        const j = months.findIndex(m => m.iso === occ.month);
+        if (j >= 0) oneOffIncSeries[j] -= occ.amount;
+        occ.consumed = true;
+      }
+    }
   });
   // Per-category expense series
   const expCategorySeries = {};
@@ -5942,7 +6028,7 @@ function runProjection(overrides={}) {
   const cumSurplus = []; let cs = 0;
   for (const s of surplus) { cs += s; cumSurplus.push(cs); }
 
-  return { months, labels:months.map(m=>m.label), isos:months.map(m=>m.iso), totalIncome, totalExpense, surplus, cumSurplus, emiMonthly, investments, bal, netWorth, contribSeries, contribPerMonth, accounts, accountBal, cashSeries, liabSeries, cashRate, salaryMul, expGrowthMul, p1Series, p2Series, oneOffIncSeries, expCategorySeries, oneOffExpSeries, cashContribSeries, growContrib, redemptionInflow, invTimeline, scAssetSeries, scLiabSeries, emiDebtSeries, emiDebtByLoan, scenarioBreakdowns: scEffects.breakdowns, reviseBase: reviseCtx };
+  return { months, labels:months.map(m=>m.label), isos:months.map(m=>m.iso), totalIncome, totalExpense, surplus, cumSurplus, emiMonthly, investments, bal, netWorth, contribSeries, contribPerMonth, accounts, accountBal, cashSeries, liabSeries, cashRate, salaryMul, expGrowthMul, p1Series, p2Series, oneOffIncSeries, expCategorySeries, oneOffExpSeries, cashContribSeries, growContrib, redemptionInflow, invTimeline, scAssetSeries, scLiabSeries, emiDebtSeries, emiDebtByLoan, plannedIncomeOcc, scenarioBreakdowns: scEffects.breakdowns, reviseBase: reviseCtx };
 }
 
 // ---- PATCH: Fix runProjection for correct increment logic, cash balance, and opening balances ----
@@ -14042,7 +14128,8 @@ document.addEventListener('keydown', (e) => {
         });
       } else {
         state._txDerivedOneOffs.push({
-          month, amount: Number(tx.amount) || 0, _fromTx: tx.id, _category: tx.category
+          month, amount: Number(tx.amount) || 0, _fromTx: tx.id, _category: tx.category,
+          _linked: (tx.linkedIncome && tx.linkedIncome.id && tx.linkedIncome.month) ? { id: tx.linkedIncome.id, month: tx.linkedIncome.month } : null
         });
       }
       return;
@@ -14296,6 +14383,11 @@ document.addEventListener('keydown', (e) => {
       // Carry an existing link into the picker, which is rebuilt asynchronously when the
       // category chips render. Cleared for new entries so a stale id can't leak across.
       window._txPendingLinkId = (isEdit && tx && tx.linkedOneOffId) ? tx.linkedOneOffId : null;
+      // Same for a planned-income link; '' (not null) on an edit with no link, so editing an entry
+      // the user left unlinked does not get auto-linked.
+      window._txEditingId = isEdit && tx ? tx.id : null;
+      window._txPendingIncomeLink = (isEdit && tx) ? ((tx.linkedIncome && tx.linkedIncome.id) ? tx.linkedIncome.id + '|' + tx.linkedIncome.month : '') : null;
+      { const _il = document.getElementById('txIncomeLink'); if (_il) { delete _il.dataset.userTouched; if (isEdit) _il.dataset.userTouched = '1'; } }
       this.populate(type, tx);
       // Optional prefill (e.g. from the Instruments page Redeem action): preselect the
       // investment, default the amount (editable), and set the date.
@@ -14319,12 +14411,19 @@ document.addEventListener('keydown', (e) => {
       }
       const _dEl = document.getElementById('txDate');
       if (_dEl && !_dEl.__oneOffHooked) {
-        _dEl.addEventListener('change', () => _refreshOneOffLinkPicker());
+        _dEl.addEventListener('change', () => { _refreshOneOffLinkPicker(); _refreshIncomeLinkPicker(); });
         _dEl.__oneOffHooked = true;
       }
       const _lSel = document.getElementById('txOneOffLink');
       if (_lSel && !_lSel.__hooked) {
         _lSel.addEventListener('change', () => _refreshOneOffLinkPicker(_lSel.value));
+        const _iSel = document.getElementById('txIncomeLink');
+        if (_iSel && !_iSel.dataset.wired) {
+          _iSel.dataset.wired = '1';
+          _iSel.addEventListener('change', () => { _iSel.dataset.userTouched = '1'; _refreshIncomeLinkPicker(_iSel.value); });
+          const _aEl = document.getElementById('txAmount');
+          if (_aEl) _aEl.addEventListener('input', () => _refreshIncomeLinkPicker());
+        }
         _lSel.__hooked = true;
       }
       this.overlay().classList.add('show');
@@ -14470,12 +14569,12 @@ document.addEventListener('keydown', (e) => {
             + '<div class="tx-cat-chip' + (chosenCat === 'oneTime' ? ' selected' : '') + '" data-cat="oneTime" title="A single non-recurring expense — appears in the One-time expenses row on the projection sheet">One-time expense</div>';
         }
         document.getElementById('txCatChips').innerHTML = chipHtml;
-        setTimeout(() => _refreshOneOffLinkPicker(window._txPendingLinkId), 0);
+        setTimeout(() => { _refreshOneOffLinkPicker(window._txPendingLinkId); _refreshIncomeLinkPicker(window._txPendingIncomeLink); }, 0);
         document.querySelectorAll('#txCatChips .tx-cat-chip').forEach(chip => {
           chip.addEventListener('click', () => {
             document.querySelectorAll('#txCatChips .tx-cat-chip').forEach(c => c.classList.remove('selected'));
             chip.classList.add('selected');
-            _refreshOneOffLinkPicker();
+            _refreshOneOffLinkPicker(); _refreshIncomeLinkPicker();
             // If user picks an EMI chip, auto-fill the amount with the scheduled EMI value
             // (only when amount field is empty or matches a different EMI's amount).
             if (chip.dataset.cat === 'emi' && chip.dataset.emiId) {
@@ -14564,6 +14663,11 @@ document.addEventListener('keydown', (e) => {
         // EMI selection: store the specific EMI id so we can route it in budget actuals.
         if (category === 'emi' && catChip && catChip.dataset.emiId) {
           tx.emiId = catChip.dataset.emiId;
+        }
+        if (type === 'income' && category !== 'salary') {
+          const iSel = document.getElementById('txIncomeLink');
+          const v = (iSel && !iSel.disabled && document.getElementById('txIncomeLinkField').style.display !== 'none') ? iSel.value : '';
+          if (v) { const k = v.lastIndexOf('|'); tx.linkedIncome = { id: v.slice(0, k), month: v.slice(k + 1) }; } else tx.linkedIncome = null;
         }
         if (category === 'oneTime') {
           const linkSel = document.getElementById('txOneOffLink');
