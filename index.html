@@ -2135,6 +2135,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
       <div style="display:flex;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line-soft);padding-top:20px;">
         <button class="btn ghost" id="exportBtn">Export data · JSON</button>
         <button class="btn ghost" id="importBtn">Import data · JSON</button>
+        <button class="btn ghost" id="consistencyBtn">Check consistency</button>
         <button class="btn ghost" id="resetAllBtn">Start fresh</button>
       </div>
     </section>
@@ -2386,7 +2387,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.01.01';
+const APP_VERSION = '2026.12.01.02';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -7782,6 +7783,113 @@ function accountDeltaFor(tx, accId, accType) {
   }
 }
 
+/* ============================================================================
+   CONSISTENCY CHECK (v2026.12.01.02) — the regression guards, built in.
+   Compares figures that two pages compute separately and must agree on. Run from the
+   console with  ledgerCheck()  or the "Check consistency" button on Edit balances.
+   Read-only: every setting it touches to render a page is restored afterwards.
+     1 sheetVsDash         Projection sheet 'Cash (end of month)' vs projectSavingsChain (Dashboard, Net Worth)
+     2 netWorthAddsUp      Net Worth headline vs the sum of its own breakdown, 13 months
+     3 debtsAddUp          Net Worth Debts total vs its itemised list
+     4 investmentsAgree    each investment on the Net Worth page vs the engine, current month
+     5 decisionUsesChain   Decisions' cash cover vs projectSavingsChain + liquid investments
+     6 accountDeltas       every Journal entry: what it did to each balance vs the account view
+   ========================================================================== */
+function ledgerConsistencyCheck() {
+  const out = [];
+  const add = (name, what, mismatches) => out.push({ name, what, mismatches: mismatches.length, details: mismatches.slice(0, 8) });
+  const near = (a, b, tol) => Math.abs((a || 0) - (b || 0)) <= (tol == null ? 1 : tol);
+  const r0 = v => Math.round(v || 0);
+  const saved = { bs: state.budgetStart, be: state.budgetEnd, vd: state.valuationDate };
+  const now = _nowYMkey();
+  try {
+    const p = runProjection({ scenarios: activeScenariosForRender() });
+    const chain = projectSavingsChain(p);
+    // 1. sheet Savings row vs the shared chain, current month + 11
+    {
+      const mm = [];
+      state.budgetStart = now; state.budgetEnd = shiftMonth(now, 11);
+      renderBudget();
+      const heads = [...document.querySelectorAll('#budgetHeaderRow th')].slice(1).map(h => h.textContent.trim());
+      const th = [...document.querySelectorAll('#budgetCashBalance th')].find(x => /Cash \(end of month\)/.test(x.textContent));
+      if (!th) mm.push('"Cash (end of month)" row not found on the Projection sheet');
+      else {
+        const cells = [...th.parentElement.querySelectorAll('td')].map(td => Number(td.textContent.replace(/\u2212/g, '-').replace(/[^0-9.-]/g, '')));
+        for (let k = 0; k < 12 && k < cells.length; k++) {
+          const iso = shiftMonth(now, k), i = p.isos.indexOf(iso);
+          if (i < 0) continue;
+          if (!near(cells[k], chain[i], 1)) mm.push(`${heads[k]}: sheet ${r0(cells[k])} vs Dashboard/Net Worth ${r0(chain[i])}`);
+        }
+      }
+      add('sheetVsDash', 'Projection sheet cash at month end = Dashboard / Net Worth cash, next 12 months', mm);
+    }
+    // 2 + 3 + 4. Net Worth page against itself and the engine
+    {
+      const m2 = [], m3 = [], m4 = [];
+      for (let k = 0; k <= 12; k++) {
+        const iso = shiftMonth(now, k);
+        if (p.isos.indexOf(iso) < 0) continue;
+        state.valuationDate = iso; renderNetWorth();
+        const B = window._nwBreakdowns || {};
+        if (B.total) { const sum = B.total.parts.reduce((a, x) => a + x.val, 0); if (!near(B.total.total, sum, 1)) m2.push(`${iso}: headline ${r0(B.total.total)} vs parts ${r0(sum)}`); }
+        if (B.debts) { const sum = B.debts.parts.reduce((a, x) => a + x.val, 0); if (!near(B.debts.total, sum, 1)) m3.push(`${iso}: Debts ${r0(B.debts.total)} vs items ${r0(sum)}`); }
+        if (k === 0) {
+          const i = p.isos.indexOf(iso);
+          const listed = [].concat((B.liquid && B.liquid.parts) || [], (B.illiquid && B.illiquid.parts) || []);
+          (p.investments || []).forEach(inv => {
+            const eng = (p.bal[inv.id + '_' + inv.name] || [])[i] || 0;
+            const row = listed.find(x => x.name === inv.name);
+            if (!row) { if (Math.abs(eng) > 1) m4.push(`${inv.name}: on the engine (${r0(eng)}) but not on the Net Worth page`); }
+            else if (!near(row.val, eng, 1)) m4.push(`${inv.name}: Net Worth page ${r0(row.val)} vs engine ${r0(eng)}`);
+          });
+        }
+      }
+      add('netWorthAddsUp', 'Net Worth headline = sum of its breakdown, this month + 12', m2);
+      add('debtsAddUp', 'Net Worth Debts total = its itemised list, this month + 12', m3);
+      add('investmentsAgree', 'each investment on the Net Worth page = engine value, this month', m4);
+    }
+    // 5. Decisions' cover uses the same chain
+    {
+      const mm = [];
+      const liq = _dcLiquidSeries(p), inv = _dcLiquidInvSeries(p);
+      p.isos.forEach((iso, i) => { if (!near(liq[i] - (inv[i] || 0), chain[i], 1)) mm.push(`${iso}: Decisions cash ${r0(liq[i] - inv[i])} vs chain ${r0(chain[i])}`); });
+      add('decisionUsesChain', 'Decisions\' cash cover = shared savings chain + liquid investments, every month', mm);
+    }
+    // 6. account view sign rules = what logging actually did, entry by entry
+    {
+      const mm = [];
+      if (typeof window.applyTransactionDelta === 'function') {
+        const keep = JSON.parse(JSON.stringify(state.accounts || []));
+        try {
+          (state.transactions || []).forEach(tx => {
+            const before = {}; (state.accounts || []).forEach(a => before[a.id] = Number(a.openingBalance) || 0);
+            window.applyTransactionDelta(tx, +1);
+            (state.accounts || []).forEach(a => {
+              const did = (Number(a.openingBalance) || 0) - before[a.id];
+              const view = accountDeltaFor(tx, a.id, a.type);
+              if (!near(did, view, 0.01)) mm.push(`${tx.date || '?'} ${tx.type} ${r0(tx.amount)} (${a.name}): logging moved it ${r0(did)}, account view shows ${r0(view)}`);
+            });
+            state.accounts = JSON.parse(JSON.stringify(keep));
+          });
+        } finally { state.accounts = keep; }
+      } else mm.push('applyTransactionDelta not available');
+      add('accountDeltas', 'each Journal entry moves an account exactly as that account\'s list shows it', mm);
+    }
+  } finally {
+    state.budgetStart = saved.bs; state.budgetEnd = saved.be; state.valuationDate = saved.vd;
+    try { renderBudget(); renderNetWorth(); } catch (e) {}
+  }
+  const bad = out.filter(c => c.mismatches > 0);
+  const report = { version: APP_VERSION, checkedAt: new Date().toISOString(), allMatching: bad.length === 0, checks: out };
+  try {
+    console.log(bad.length === 0 ? 'Ledger consistency: ALL MATCHING' : 'Ledger consistency: ' + bad.length + ' check(s) with mismatches');
+    console.table(out.map(c => ({ check: c.name, mismatches: c.mismatches, what: c.what })));
+    bad.forEach(c => console.log(c.name + ':\n  ' + c.details.join('\n  ')));
+  } catch (e) {}
+  return report;
+}
+window.ledgerCheck = ledgerConsistencyCheck;
+
 /* Reconciliation view for one account: every movement, with a running balance that must
    land on the figure shown on the tile. If it does not, the discrepancy is the point. */
 
@@ -13041,6 +13149,13 @@ function wireDashboard() {
     activateSection('budget');
   });
   document.getElementById('exportBtn').addEventListener('click', () => exportLedgerBackup('ledger-backup'));
+  const _ccBtn = document.getElementById('consistencyBtn');
+  if (_ccBtn) _ccBtn.addEventListener('click', () => {
+    const r = ledgerConsistencyCheck();
+    const lines = r.checks.map(c => (c.mismatches ? '✗ ' : '✓ ') + c.what + (c.mismatches ? '  (' + c.mismatches + ' mismatch' + (c.mismatches > 1 ? 'es' : '') + ')' : ''));
+    const detail = r.checks.filter(c => c.mismatches).map(c => c.name + ':\n  ' + c.details.join('\n  ')).join('\n\n');
+    alert((r.allMatching ? 'All figures match across pages.' : 'Some figures do not match.') + '\n\n' + lines.join('\n') + (detail ? '\n\n' + detail : '') + '\n\n(v' + r.version + ')');
+  });
   document.getElementById('resetAllBtn').addEventListener('click', () => {
     if (!confirm('Reset everything and start a new plan?')) return;
     state = freshState();
