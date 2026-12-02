@@ -2387,7 +2387,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.01.02';
+const APP_VERSION = '2026.12.01.03';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -7918,31 +7918,71 @@ function openNetWorthBreakdown(key) {
   openScModal('acctLedgerModal');
 }
 
-function openAccountLedger(accId) {
-  const acc = (state.accounts || []).find(a => a.id === accId);
-  if (!acc) return;
-  const R = n => fmtMoney(n);
-  const rows = (state.transactions || [])
-    .map(t => ({ t, d: accountDeltaFor(t, accId, acc.type) }))
+// ---- Account transaction list: sort, filter, tap to edit (v2026.12.01.03) -----------------
+// Every entry that moved this account, with the balance right after it. The running balance is
+// always worked out in date order, so it stays the TRUE balance after that entry whatever the
+// list is sorted or filtered by. Tapping a row opens the normal Journal edit form; when that
+// form closes the list reopens with the same sort, filters and scroll position, recalculated.
+const _LEDGER_TYPE_LABEL = { expense:'Expense', income:'Income', transfer:'Transfer', adjustment:'Adjustment', investment_contrib:'Investment', investment_redemption:'Redemption' };
+let _acctLedgerView = null;
+function _ledgerCatLabel(t) {
+  if (t.type === 'expense') {
+    if (t.category === 'emi') { const e = (state.emis || []).find(x => x.id === t.emiId); return 'EMI' + (e ? ' · ' + e.name : ''); }
+    if (t.category === 'oneTime') return 'One-time';
+    const c = getExpenseCats().find(x => x.key === t.category); return c ? c.label : (t.category || '—');
+  }
+  if (t.type === 'income') return t.category ? t.category.charAt(0).toUpperCase() + t.category.slice(1) : 'Income';
+  if (t.type === 'transfer') return 'Transfer';
+  if (t.type === 'adjustment') return t.isHiddenSpending ? 'Adjustment (hidden spending)' : 'Adjustment';
+  if (t.type === 'investment_contrib' || t.type === 'investment_redemption') { const v = (state.investments || []).find(x => x.id === t.investmentId); return v ? v.name : 'Investment'; }
+  return '—';
+}
+function _acctLedgerRows(acc) {
+  const all = (state.transactions || [])
+    .map((t, ord) => ({ t, ord, d: accountDeltaFor(t, acc.id, acc.type) }))
     .filter(x => x.d !== 0)
-    .sort((a, b) => (a.t.date || '').localeCompare(b.t.date || ''));
-
-  const total = rows.reduce((s2, x) => s2 + x.d, 0);
+    .sort((x, y) => (x.t.date || '').localeCompare(y.t.date || '') || x.ord - y.ord);
+  const total = all.reduce((s2, x) => s2 + x.d, 0);
   const current = Number(acc.openingBalance) || 0;
   const opening = current - total;
-  const isLiab = acc.type === 'liability';
-  const inFlow = rows.filter(x => x.d > 0).reduce((s2, x) => s2 + x.d, 0);
-  const outFlow = rows.filter(x => x.d < 0).reduce((s2, x) => s2 + x.d, 0);
-
-  document.getElementById('acctLedgerTitle').textContent = acc.name || accId;
-
   let run = opening;
+  all.forEach(x => {
+    run += x.d; x.run = run;
+    x.desc = x.t.note || '';
+    x.typeL = _LEDGER_TYPE_LABEL[x.t.type] || x.t.type;
+    x.catL = _ledgerCatLabel(x.t);
+  });
+  return { all, total, current, opening };
+}
+function openAccountLedger(accId, keepView) {
+  const acc = (state.accounts || []).find(a => a.id === accId);
+  if (!acc) return;
+  if (!keepView || !_acctLedgerView || _acctLedgerView.accId !== accId)
+    _acctLedgerView = { accId, sort: 'date', dir: 'desc', q: '', type: '', cat: '', from: '', to: '', flow: '', scroll: 0 };
+  const V = _acctLedgerView;
+  const R = n => fmtMoney(n);
+  const { all, current, opening } = _acctLedgerRows(acc);
+  const isLiab = acc.type === 'liability';
+  const inFlow = all.filter(x => x.d > 0).reduce((s2, x) => s2 + x.d, 0);
+  const outFlow = all.filter(x => x.d < 0).reduce((s2, x) => s2 + x.d, 0);
+  document.getElementById('acctLedgerTitle').textContent = acc.name || accId;
+  const types = Array.from(new Set(all.map(x => x.t.type)));
+  const cats = Array.from(new Set(all.map(x => x.catL))).sort((a2, b2) => a2.localeCompare(b2));
+  const opt = (v, l, sel) => `<option value="${escapeHtml(v)}" ${v === sel ? 'selected' : ''}>${escapeHtml(l)}</option>`;
+  const ctl = 'padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg-elevated);color:var(--ink);font-size:12.5px;min-width:0;';
   const body = `
+    <style>
+      .al-row { cursor:pointer; }
+      .al-row:hover td { background: var(--accent-glow, rgba(0,0,0,0.04)); }
+      .al-th { cursor:pointer; user-select:none; white-space:nowrap; }
+      .al-sub { display:none; }
+      @media (max-width: 640px) { .al-wide { display:none; } .al-sub { display:block; } }
+    </style>
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
       ${[['Starting point', R(opening), 'Before the first logged entry'],
          [isLiab ? 'Charged' : 'Money in', R(isLiab ? Math.abs(outFlow) : inFlow), ''],
          [isLiab ? 'Paid off' : 'Money out', R(isLiab ? inFlow : Math.abs(outFlow)), ''],
-         ['Balance now', R(current), rows.length + ' entries']]
+         ['Balance now', R(current), all.length + ' entries']]
         .map(([l, v, sub]) => `<div style="flex:1 1 150px;background:var(--bg-elevated);border:1px solid var(--line);border-radius:9px;padding:11px 13px;">
           <div style="font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-muted);">${l}</div>
           <div style="font-family:'JetBrains Mono',monospace;font-size:16px;margin-top:3px;">${v}</div>
@@ -7954,27 +7994,27 @@ function openAccountLedger(accId) {
       starting point above is not what this account actually held before you began logging,
       the difference lives there rather than in any single entry below.
       ${isLiab ? ' For a card, a negative figure is money owed: charges push it down, paying the bill brings it back toward zero.' : ''}
+      Tap an entry to edit it.
     </div>
-    <div style="max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:9px;">
+    <details id="alFilters" ${(window.innerWidth > 640 || V.q || V.type || V.cat || V.from || V.to || V.flow || V.sort !== 'date' || V.dir !== 'desc') ? 'open' : ''} style="margin-bottom:8px;flex-shrink:0;">
+    <summary style="cursor:pointer;font-size:12px;color:var(--ink-dim);padding:4px 0;">Filters &amp; sort</summary>
+    <div id="alControls" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:6px 0 0;align-items:end;">
+      <label style="font-size:10.5px;color:var(--ink-muted);grid-column:span 2;">Search<input id="alQ" type="search" placeholder="Description or category" value="${escapeHtml(V.q)}" style="${ctl}width:100%;display:block;margin-top:3px;" /></label>
+      <label style="font-size:10.5px;color:var(--ink-muted);">Type<select id="alType" style="${ctl}width:100%;display:block;margin-top:3px;">${opt('', 'All types', V.type)}${types.map(t => opt(t, _LEDGER_TYPE_LABEL[t] || t, V.type)).join('')}</select></label>
+      <label style="font-size:10.5px;color:var(--ink-muted);">Category<select id="alCat" style="${ctl}width:100%;display:block;margin-top:3px;">${opt('', 'All categories', V.cat)}${cats.map(c => opt(c, c, V.cat)).join('')}</select></label>
+      <label style="font-size:10.5px;color:var(--ink-muted);">From<input id="alFrom" type="date" value="${V.from}" style="${ctl}width:100%;display:block;margin-top:3px;" /></label>
+      <label style="font-size:10.5px;color:var(--ink-muted);">To<input id="alTo" type="date" value="${V.to}" style="${ctl}width:100%;display:block;margin-top:3px;" /></label>
+      <label style="font-size:10.5px;color:var(--ink-muted);">Money<select id="alFlow" style="${ctl}width:100%;display:block;margin-top:3px;">${opt('', 'In and out', V.flow)}${opt('in', isLiab ? 'Paid off / credits' : 'Money in', V.flow)}${opt('out', isLiab ? 'Charges' : 'Money out', V.flow)}</select></label>
+      <label style="font-size:10.5px;color:var(--ink-muted);">Sort by<select id="alSort" style="${ctl}width:100%;display:block;margin-top:3px;">${[['date','Date'],['desc','Description'],['type','Type'],['cat','Category'],['change','Change'],['run','Running']].map(([k, l]) => opt(k, l, V.sort)).join('')}</select></label>
+      <button class="btn ghost" id="alDir" type="button" style="font-size:12px;padding:6px 10px;">${V.dir === 'asc' ? '↑ Ascending' : '↓ Descending'}</button>
+      <button class="btn ghost" id="alClear" type="button" style="font-size:12px;padding:6px 10px;">Clear filters</button>
+    </div>
+    </details>
+    <div id="alCount" style="font-size:11.5px;color:var(--ink-muted);margin-bottom:6px;"></div>
+    <div id="alScroll" style="max-height:52vh;min-height:min(36vh, 320px);flex-shrink:0;overflow:auto;border:1px solid var(--line);border-radius:9px;">
       <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
-        <thead><tr style="position:sticky;top:0;background:var(--bg-elevated);">
-          <th style="text-align:left;padding:8px 10px;font-weight:500;color:var(--ink-muted);">Date</th>
-          <th style="text-align:left;padding:8px 10px;font-weight:500;color:var(--ink-muted);">What</th>
-          <th style="text-align:right;padding:8px 10px;font-weight:500;color:var(--ink-muted);">Change</th>
-          <th style="text-align:right;padding:8px 10px;font-weight:500;color:var(--ink-muted);">Running</th>
-        </tr></thead>
-        <tbody>
-        ${rows.map(({ t, d }) => {
-          run += d;
-          const note = escapeHtml(t.note || t.category || t.type || '');
-          return `<tr style="border-top:1px solid var(--line);">
-            <td style="padding:7px 10px;white-space:nowrap;color:var(--ink-muted);">${t.date || ''}</td>
-            <td style="padding:7px 10px;">${note}<span style="color:var(--ink-muted);font-size:11px;"> · ${t.type}</span></td>
-            <td style="padding:7px 10px;text-align:right;font-family:'JetBrains Mono',monospace;color:${d < 0 ? 'var(--red)' : 'var(--accent-bright)'};">${d > 0 ? '+' : ''}${R(Math.abs(d) * (d < 0 ? -1 : 1))}</td>
-            <td style="padding:7px 10px;text-align:right;font-family:'JetBrains Mono',monospace;">${R(run)}</td>
-          </tr>`;
-        }).join('')}
-        </tbody>
+        <thead id="alHead"></thead>
+        <tbody id="alBody"></tbody>
       </table>
     </div>`;
   document.getElementById('acctLedgerBody').innerHTML = body;
@@ -7984,7 +8024,66 @@ function openAccountLedger(accId) {
     closeScModal('acctLedgerModal');
     if (typeof openSingleStepEdit === 'function') openSingleStepEdit(6);
   };
+  const $ = id => document.getElementById(id);
+  const sync = () => { V.q = $('alQ').value; V.type = $('alType').value; V.cat = $('alCat').value; V.from = $('alFrom').value; V.to = $('alTo').value; V.flow = $('alFlow').value; V.sort = $('alSort').value; _renderAcctLedgerRows(acc); };
+  ['alQ'].forEach(id => $(id).addEventListener('input', sync));
+  ['alType', 'alCat', 'alFrom', 'alTo', 'alFlow', 'alSort'].forEach(id => $(id).addEventListener('change', sync));
+  $('alDir').addEventListener('click', () => { V.dir = V.dir === 'asc' ? 'desc' : 'asc'; $('alDir').textContent = V.dir === 'asc' ? '↑ Ascending' : '↓ Descending'; _renderAcctLedgerRows(acc); });
+  $('alClear').addEventListener('click', () => { V.q = V.type = V.cat = V.from = V.to = V.flow = ''; ['alQ', 'alFrom', 'alTo'].forEach(id => $(id).value = ''); ['alType', 'alCat', 'alFlow'].forEach(id => $(id).value = ''); _renderAcctLedgerRows(acc); });
+  _renderAcctLedgerRows(acc);
   openScModal('acctLedgerModal');
+  const sc = $('alScroll'); if (sc && V.scroll) sc.scrollTop = V.scroll;
+}
+function _renderAcctLedgerRows(acc) {
+  const V = _acctLedgerView, R = n => fmtMoney(n);
+  const { all } = _acctLedgerRows(acc);
+  const q = (V.q || '').trim().toLowerCase();
+  let rows = all.filter(x =>
+    (!q || (x.desc + ' ' + x.catL + ' ' + x.typeL).toLowerCase().indexOf(q) >= 0) &&
+    (!V.type || x.t.type === V.type) &&
+    (!V.cat || x.catL === V.cat) &&
+    (!V.from || (x.t.date || '') >= V.from) &&
+    (!V.to || (x.t.date || '') <= V.to) &&
+    (!V.flow || (V.flow === 'in' ? x.d > 0 : x.d < 0)));
+  const key = { date: x => (x.t.date || '') + '|' + String(x.ord).padStart(7, '0'), desc: x => x.desc.toLowerCase(), type: x => x.typeL, cat: x => x.catL.toLowerCase(), change: x => x.d, run: x => x.run }[V.sort] || (x => x.t.date || '');
+  const sgn = V.dir === 'asc' ? 1 : -1;
+  rows = rows.slice().sort((x, y) => { const a2 = key(x), b2 = key(y); const c = (typeof a2 === 'number') ? a2 - b2 : String(a2).localeCompare(String(b2)); return (c || (x.ord - y.ord)) * sgn; });
+  const arrow = k => V.sort === k ? (V.dir === 'asc' ? ' ▲' : ' ▼') : '';
+  const th = (k, l, align, wide) => `<th class="al-th${wide ? ' al-wide' : ''}" data-sort="${k}" style="text-align:${align};padding:8px 10px;font-weight:500;color:var(--ink-muted);position:sticky;top:0;background:var(--bg-elevated);">${l}${arrow(k)}</th>`;
+  document.getElementById('alHead').innerHTML = `<tr>${th('date', 'Date', 'left')}${th('desc', 'Description', 'left')}${th('type', 'Type', 'left', true)}${th('cat', 'Category', 'left', true)}${th('change', 'Change', 'right')}${th('run', 'Running', 'right')}</tr>`;
+  document.getElementById('alBody').innerHTML = rows.length ? rows.map(x => `<tr class="al-row" data-txid="${escapeHtml(x.t.id || '')}" style="border-top:1px solid var(--line);">
+      <td style="padding:7px 10px;white-space:nowrap;color:var(--ink-muted);">${x.t.date || ''}</td>
+      <td style="padding:7px 10px;">${escapeHtml(x.desc || '—')}<span class="al-sub" style="color:var(--ink-muted);font-size:11px;">${escapeHtml(x.typeL)} · ${escapeHtml(x.catL)}</span></td>
+      <td class="al-wide" style="padding:7px 10px;color:var(--ink-muted);">${escapeHtml(x.typeL)}</td>
+      <td class="al-wide" style="padding:7px 10px;color:var(--ink-muted);">${escapeHtml(x.catL)}</td>
+      <td style="padding:7px 10px;text-align:right;font-family:'JetBrains Mono',monospace;color:${x.d < 0 ? 'var(--red)' : 'var(--accent-bright)'};">${x.d > 0 ? '+' : ''}${R(x.d)}</td>
+      <td style="padding:7px 10px;text-align:right;font-family:'JetBrains Mono',monospace;">${R(x.run)}</td>
+    </tr>`).join('') : `<tr><td colspan="6" style="padding:14px 10px;color:var(--ink-muted);font-style:italic;">No entries match these filters.</td></tr>`;
+  document.getElementById('alCount').textContent = rows.length === all.length ? `${all.length} entries` : `Showing ${rows.length} of ${all.length} entries`;
+  document.querySelectorAll('#alHead [data-sort]').forEach(h => h.addEventListener('click', () => {
+    const k = h.dataset.sort;
+    if (V.sort === k) V.dir = V.dir === 'asc' ? 'desc' : 'asc'; else { V.sort = k; V.dir = (k === 'date' || k === 'change' || k === 'run') ? 'desc' : 'asc'; }
+    document.getElementById('alSort').value = V.sort;
+    document.getElementById('alDir').textContent = V.dir === 'asc' ? '↑ Ascending' : '↓ Descending';
+    _renderAcctLedgerRows(acc);
+  }));
+  document.querySelectorAll('#alBody .al-row').forEach(tr => tr.addEventListener('click', () => _acctLedgerEdit(tr.dataset.txid)));
+}
+function _acctLedgerEdit(txId) {
+  if (!txId || typeof window.openTxModal !== 'function') return;
+  const V = _acctLedgerView; const sc = document.getElementById('alScroll');
+  if (V && sc) V.scroll = sc.scrollTop;
+  closeScModal('acctLedgerModal');
+  window.openTxModal(txId);
+  // Reopen the list when the edit form closes (saved, deleted or cancelled).
+  const ov = document.getElementById('txModalOverlay');
+  if (!ov) return;
+  const obs = new MutationObserver(() => {
+    if (ov.classList.contains('show')) return;
+    obs.disconnect();
+    if (_acctLedgerView) setTimeout(() => openAccountLedger(_acctLedgerView.accId, true), 0);
+  });
+  obs.observe(ov, { attributes: true, attributeFilter: ['class'] });
 }
 
 function projectSavingsChain(p) {
@@ -14507,7 +14606,11 @@ document.addEventListener('keydown', (e) => {
   const modal = {
     overlay: () => document.getElementById('txModalOverlay'),
     show(typeOrId, prefill) {
-      const isEdit = typeOrId && typeof typeOrId === 'string' && typeOrId.startsWith('tx_');
+      // An existing entry is recognised by its id. Ids are normally 'tx_...', but any id that
+      // exists in the Journal counts (an imported or older entry may differ); entry types such
+      // as 'expense' are never ids, so the two cannot be confused.
+      const isEdit = !!(typeOrId && typeof typeOrId === 'string' &&
+        (typeOrId.startsWith('tx_') || (state.transactions || []).some(t => t && t.id === typeOrId)));
       let tx = null, type;
       if (isEdit) {
         tx = (state.transactions || []).find(t => t.id === typeOrId);
