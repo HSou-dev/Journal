@@ -2387,7 +2387,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.01.03';
+const APP_VERSION = '2026.12.01.04';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -9069,7 +9069,11 @@ function renderBudget() {
   });
 
   // Helper to render a scenario row with italic styling (per user preference)
-  const scRowHtml = r => `<tr style="font-style:italic;color:var(--ink-dim);"><th>${r.label}</th>${cells(r.values)}</tr>`;
+  // Italic marks a what-if. A committed scenario's rows are the plan (item.scenario === false),
+  // so they are drawn like any other row; before v2026.12.01.04 they were italic regardless.
+  const scRowHtml = r => r.scenario === false
+    ? `<tr><th>${r.label}</th>${cells(r.values)}</tr>`
+    : `<tr style="font-style:italic;color:var(--ink-dim);"><th>${r.label}</th>${cells(r.values)}</tr>`;
 
   // Helper: YYYY-MM → previous YYYY-MM. Used in multiple places to compute "start of month X"
   // as "end of month X-1" via the existing reverse-walk helpers.
