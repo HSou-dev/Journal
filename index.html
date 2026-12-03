@@ -401,6 +401,25 @@ input::placeholder { color: var(--ink-muted); }
 .inst-headline-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-muted); }
 .inst-headline-val { font-size: 18px; font-weight: 700; color: var(--gold-bright); font-family: 'JetBrains Mono', monospace; }
 .inst-action-btn { flex: 1; font-size: 13px; padding: 8px; }
+.sc-row { display: grid; grid-template-columns: minmax(0,1fr) auto auto; grid-template-areas: "main actions toggle"; align-items: center; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-elevated); }
+.sc-row.previewing { box-shadow: 0 0 0 2px var(--accent-glow); }
+.sc-row-main { grid-area: main; min-width: 0; }
+.sc-row-title { font-size: 14px; font-weight: 600; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.sc-row-sub { font-size: 11.5px; color: var(--ink-muted); margin-top: 2px; overflow-wrap: anywhere; }
+.sc-row-actions { grid-area: actions; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.sc-row-toggle { grid-area: toggle; align-self: start; }
+.sc-btn { font-size: 11.5px !important; padding: 5px 10px !important; }
+.sc-del { color: var(--red) !important; }
+.sc-badge { font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 10px; }
+.sc-badge.base { background: var(--accent); color: var(--bg); }
+.sc-badge.prev { background: var(--gold); color: var(--bg); }
+@media (max-width: 760px) {
+  .sc-row { grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "main toggle" "actions actions"; }
+  .sc-row-actions { justify-content: flex-start; }
+}
+.dc-row { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; padding: 10px 12px !important; }
+.dc-row > div:first-child { flex: 1 1 300px; min-width: 0; }
+.dc-row > div:last-child { margin-top: 0 !important; }
 .pj-click > th { cursor: pointer; }
 .pj-click > th:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
 .inst-menu { background: var(--bg-raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-lg); z-index: 1000; min-width: 220px; padding: 6px; }
@@ -1563,6 +1582,15 @@ tr:hover td { background: rgba(255,255,255,0.01); }
 .dash-empty-cta { text-align: center; padding: 40px 24px; background: var(--bg-card); border: 1px dashed var(--line); border-radius: 12px; }
 .dash-empty-cta .big { font-family: 'Fraunces', serif; font-size: 20px; color: var(--ink); margin-bottom: 8px; }
 .dash-empty-cta .desc { font-size: 13px; color: var(--ink-muted); margin-bottom: 18px; max-width: 44ch; margin-left: auto; margin-right: auto; line-height: 1.6; }
+
+/* Button feedback for EVERY button (v2026.12.03.02): last in the stylesheet so older per-button
+   rules cannot cancel it. Before, only some buttons (Edit, Delete) visibly reacted to hover. */
+.btn { transition: background .15s, color .15s, box-shadow .15s, filter .15s, transform .06s !important; }
+.btn:not(:disabled):hover { filter: brightness(1.06) !important; box-shadow: 0 0 0 2px var(--accent-glow), 0 2px 6px rgba(0,0,0,.08) !important; }
+.btn.ghost:not(:disabled):hover { background: var(--accent-soft) !important; }
+.btn:not(:disabled):active { transform: translateY(1px) scale(.98) !important; box-shadow: 0 0 0 2px var(--accent) !important; }
+.btn:disabled { opacity: .45 !important; cursor: not-allowed !important; }
+.btn:focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 2px !important; }
 </style>
 </head>
 <body>
@@ -1965,7 +1993,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
 
       <div class="card" style="margin-bottom:16px;">
         <div class="card-head">Your scenarios</div>
-        <div id="scList" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-bottom:12px;"></div>
+        <div id="scList" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;"></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button class="btn" id="scAdd">+ Add a scenario</button>
           <button class="btn ghost" id="dcMeasure" style="font-size:11.5px;padding:5px 11px;">Measure what each one costs</button>
@@ -1974,7 +2002,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
       </div>
 
       <div class="card-head" style="margin:6px 0 10px;">Questions</div>
-      <div id="dcList" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:16px;"></div>
+      <div id="dcList" style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;"></div>
       <div style="margin-bottom:20px;display:flex;gap:8px;flex-wrap:wrap;"><button class="btn" id="dcAdd">+ Ask a new question</button><button class="btn ghost" id="dcLoanCalc">Loan calculator</button></div>
 
       <div id="dcCompare" style="margin-bottom:16px;"></div>
@@ -2375,7 +2403,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.01';
+const APP_VERSION = '2026.12.03.02';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -5498,7 +5526,8 @@ function setPreviewMode(scenarioIds) {
     state._previewMode = true;
     state._previewScenarioIds = scenarioIds.slice();
   }
-  (state.scenarios || []).forEach(sc => { if (!sc.committed) sc.enabled = (state._previewScenarioIds || []).includes(sc.id); });
+  // A previewed scenario is always switched on (Preview needs the toggle on).
+  (state.scenarios || []).forEach(sc => { if (!sc.committed && (state._previewScenarioIds || []).includes(sc.id)) sc.enabled = true; });
   updatePreviewBanner();
   // Re-render everything so the preview takes effect
   renderAll();
@@ -6440,6 +6469,8 @@ function runProjection(overrides={}) {
     const liabSeries = new Array(n).fill(0);
     for (let i = 0; i < n; i++) {
       accts.forEach(a => { if (a.type === 'liability') liabSeries[i] += (result.accountBal[a.id] || [])[i] || 0; });
+      // From the current month on, cards are cleared from that month's cash (sharedCurrentMonthClose).
+      if ((result.isos || [])[i] >= _nowYMkey()) liabSeries[i] = 0;
     }
     result.liabSeries = liabSeries;
     for (let i = 0; i < n; i++) {
@@ -7938,7 +7969,13 @@ function sharedCurrentMonthClose(p) {
   // Rs 10,000 and net worth by Rs 20,000. Card-charged expenses are still excluded from
   // remainingSpend above, so they are not counted there either; they reduce the balance only
   // when the bill is actually paid, which arrives as a transfer out of cash.
-  return liveSav + Math.max(0, liveSal)
+  // Card balances (v2026.12.03.02): what you OWE on every card today (carried from last month plus
+  // this month's charges, less payments logged) is cleared from this month's cash; a card IN CREDIT
+  // adds to it, since your next card spending uses that credit before cash. So this is the cash you
+  // will have at month end after clearing every card. From this month on the plan shows the cards
+  // at zero (see the liabilities step in runProjection), so Net Worth is unchanged.
+  const cardsSigned = (state.accounts || []).filter(a => a && a.type === 'liability').reduce((t, a) => t + (Number(a.openingBalance) || 0), 0);
+  return liveSav + Math.max(0, liveSal) + cardsSigned
        + remainingIncome + remainingRedeem
        - remainingSpend - remainingInv;
 }
@@ -7960,7 +7997,15 @@ function sharedCurrentMonthClose(p) {
 // money owed TO you: it is not a debt, and is returned separately so totals still add up.
 function debtsAt(p, idx) {
   const cardsOwed = [], cardsCredit = [];
+  const cleared = ((p.isos || [])[idx] || '') >= _nowYMkey();
   (p.accounts || state.accounts || []).filter(a => a.type === 'liability').forEach(a => {
+    if (cleared) {
+      // From this month on, cards are cleared from the month's cash: shown for information only.
+      const live = Number(a.openingBalance) || 0;
+      if (live < 0) cardsOwed.push({ name: `${a.name}: owed today ${fmtMoney(-live)}, cleared from this month's cash (not counted again)`, val: 0 });
+      else if (live > 0) cardsOwed.push({ name: `${a.name}: ${fmtMoney(live)} in credit, counted in this month's cash`, val: 0 });
+      return;
+    }
     const bal = ((p.accountBal && p.accountBal[a.id]) || [])[idx];
     const v = (bal != null) ? bal : (Number(a.openingBalance) || 0);
     if (v < 0) cardsOwed.push({ name: a.name + ' (owed)', val: -v });
@@ -10499,7 +10544,10 @@ function renderNetWorth() {
   // CURRENT month → anchor the cash side of Liquidity to the live savings balance (matches the
   // Journal); past/future keep the projected chain. Display-only; net worth + chart series
   // untouched (user chose tiles-only). Liquid investments stay at their current projected balance.
-  const _cashForLiquidity = (valDate === _nowYMkey()) ? _liveLiquidCash() : cashAtDate;
+  // Liquidity (v2026.12.03.02) = month-end cash, the same figure as the Projection sheet (after
+  // clearing cards) + investments marked liquid. It used the live Savings balance for the current
+  // month, which left out the Salary account and the rest of the month.
+  const _cashForLiquidity = cashAtDate;
   const lqAtDate = lqInvAtDate + _cashForLiquidity;
   const totContrib = p.investments.reduce((a,inv)=>{ const k=inv.id+'_'+inv.name; return a+(p.contribSeries[k]?.[idx]||0); },0);
   const openInvBal = p.investments.reduce((a,i)=>a+i.balance,0);
@@ -10541,7 +10589,7 @@ function renderNetWorth() {
   // started with exactly that. Components are gathered here, where they were computed, so
   // the panel reports the same arithmetic the card does rather than recreating it.
   const _nwLiquidParts = [
-    { name: (valDate === _nowYMkey() ? 'Cash and savings (live)' : 'Cash and savings'), val: _cashForLiquidity },
+    { name: 'Cash at month end (as on Projection, after clearing cards)', val: _cashForLiquidity },
     ...p.investments.filter(i => i.liquid).map(inv => ({ name: inv.name, val: p.bal[inv.id + '_' + inv.name][idx] || 0 }))
   ];
   const _nwIlliquidParts = p.investments.filter(i => !i.liquid)
@@ -10552,7 +10600,7 @@ function renderNetWorth() {
   // it exactly. Cash here is the month-end figure the headline uses; the Liquidity tile keeps the
   // live savings balance for the current month, as before.
   const _nwTotalParts = [
-    { name: 'Cash and savings (month-end)', val: cashAtDate },
+    { name: 'Cash at month end (after clearing cards)', val: cashAtDate },
     { name: 'Investments marked liquid', val: lqInvAtDate },
     { name: 'Non-liquid assets', val: nonLiquidAtDate },
     ...(_nwScAsset ? [{ name: 'Land / house bought in a scenario (current value)', val: _nwScAsset }] : []),
@@ -12034,7 +12082,8 @@ let _dcExcludeIds = null;   // temporary exclusions while measuring what each sc
 function _dcBackdrop(excludeId) {
   // Background for every question: the scenarios you are TRYING OUT (committed ones are already
   // in the base plan, applied by the engine), minus the question's own scenario.
-  return (state.scenarios || []).filter(s => scState(s) === 'trying' && s.id !== excludeId && !(_dcExcludeIds && _dcExcludeIds.has(s.id)));
+  // Background = scenarios switched ON (the toggle), whether or not previewed (v2026.12.03.02).
+  return (state.scenarios || []).filter(s => s && s.enabled !== false && !s.committed && s.id !== excludeId && !(_dcExcludeIds && _dcExcludeIds.has(s.id)));
 }
 
 function _dcDown(p) {
@@ -12527,7 +12576,7 @@ function renderDecisions() {
                         : { t:'Not yet', c:'var(--red)' };
     } catch(e) { badge = { t:'—', c:'var(--ink-muted)' }; }
     const sel = _dcSelected === d.id;
-    return `<div class="rc" style="border-left:3px solid ${badge.c};${sel?'box-shadow:0 0 0 2px var(--accent-glow);':''}">
+    return `<div class="rc dc-row" style="border-left:3px solid ${badge.c};${sel?'box-shadow:0 0 0 2px var(--accent-glow);':''}">
       <div style="display:flex;align-items:flex-start;gap:8px;">
         <div style="font-size:20px;">${k.icon}</div>
         <div style="flex:1;min-width:0;">
@@ -12993,23 +13042,21 @@ function renderScenarios() {
       const enabled = sc.enabled !== false;
       const inBase = !!sc.committed;
       const inPreview = !inBase && !!(state._previewMode && (state._previewScenarioIds || []).includes(sc.id));
-      return `<div class="rc" data-sc-id="${sc.id}" style="border-left:3px solid ${tmpl.color};opacity:${(enabled||inBase)?1:0.55};${inPreview?'box-shadow:0 0 0 2px var(--accent-glow);':''}">
-        <div style="display:flex;align-items:flex-start;gap:8px;">
-          <div style="font-size:20px;">${tmpl.icon}</div>
-          <div style="flex:1;min-width:0;">
-            <div class="rc-title" style="margin-bottom:2px;">${escapeHtml(sc.name||tmpl.label)}${inBase?' <span style="font-size:10px;padding:2px 7px;border-radius:10px;background:var(--accent);color:var(--bg);letter-spacing:0.04em;vertical-align:middle;">In base plan</span>':''}${inPreview?' <span style="font-size:10px;color:var(--gold);font-style:italic;letter-spacing:0.05em;">· in preview</span>':''}</div>
-            <div class="rc-desc" style="font-size:11px;">${escapeHtml(summary)}</div>
-          </div>
+      const askBtn = _scAskable(sc) ? `<button class="btn ghost sc-btn" data-sc-ask="${sc.id}" title="See whether you can afford it">${_scLinkedQuestion(sc) ? 'Answer' : 'Ask'}</button>` : '';
+      return `<div class="sc-row${inBase ? ' in-base' : ''}${inPreview ? ' previewing' : ''}" data-sc-id="${sc.id}" style="border-left:3px solid ${tmpl.color};${(enabled || inBase) ? '' : 'opacity:.6;'}">
+        <div class="sc-row-main">
+          <div class="sc-row-title"><span style="font-size:17px;margin-right:6px;">${tmpl.icon}</span>${escapeHtml(sc.name || tmpl.label)}${inBase ? ' <span class="sc-badge base">In base plan</span>' : ''}${inPreview ? ' <span class="sc-badge prev">Previewing</span>' : ''}</div>
+          <div class="sc-row-sub">${escapeHtml(summary)}</div>
+          ${_scDuplicateNote(sc)}
         </div>
-        <div class="sc-state" role="group" style="display:flex;margin-top:10px;border:1px solid var(--line);border-radius:8px;overflow:hidden;">
-          ${[['off','Off'],['trying','Trying it out'],['plan','In my plan']].map(([k,l]) => `<button type="button" data-sc-state="${k}" data-sc-id="${sc.id}" style="flex:1;font-size:11px;padding:6px 4px;border:none;cursor:pointer;background:${scState(sc)===k ? (k==='plan' ? 'var(--accent)' : k==='trying' ? 'var(--gold)' : 'var(--bg-elevated)') : 'transparent'};color:${scState(sc)===k && k!=='off' ? 'var(--bg)' : 'var(--ink)'};font-weight:${scState(sc)===k?600:400};">${l}</button>`).join('')}
+        <div class="sc-row-actions">
+          ${askBtn}
+          ${inBase ? '' : `<button class="btn ${inPreview ? '' : 'ghost'} sc-btn" data-sc-preview="${sc.id}" ${enabled ? '' : 'disabled title="Switch it on first"'}>${inPreview ? 'Previewing ✓' : 'Preview'}</button>`}
+          ${inBase ? `<button class="btn ghost sc-btn" data-sc-uncommit="${sc.id}">Remove from base</button>` : `<button class="btn ghost sc-btn" data-sc-commit="${sc.id}">Commit to base</button>`}
+          <button class="btn ghost sc-btn" data-sc-edit="${sc.id}">Edit</button>
+          <button class="btn ghost sc-btn sc-del" data-sc-del="${sc.id}">Delete</button>
         </div>
-        ${_scDuplicateNote(sc)}
-        <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap;">
-          ${_scAskable(sc) ? `<button class="btn" data-sc-ask="${sc.id}" style="font-size:11px;padding:5px 10px;">${_scLinkedQuestion(sc) ? 'See the answer' : 'Ask: can I afford it?'}</button>` : ''}
-          <button class="btn ghost" data-sc-edit="${sc.id}" style="font-size:11px;padding:5px 10px;">Edit</button>
-          <button class="btn ghost" data-sc-del="${sc.id}" style="font-size:11px;padding:5px 10px;color:var(--red);">Delete</button>
-        </div>
+        <div class="sc-row-toggle">${inBase ? '' : `<div class="toggle ${enabled ? 'on' : ''}" data-sc-enable="${sc.id}" title="${enabled ? 'On: counted in your Decisions answers' : 'Off'}" style="width:auto;padding:0;border:none;background:transparent;"><div class="switch" style="margin:0;"></div></div>`}</div>
       </div>`;
     }).join('');
     listEl.querySelectorAll('[data-sc-state]').forEach(b => b.addEventListener('click', () => setScenarioState(b.dataset.scId, b.dataset.scState)));
@@ -13021,12 +13068,11 @@ function renderScenarios() {
         const sc = state.scenarios.find(s => s.id === id);
         if (sc) {
           sc.enabled = sc.enabled === false;
-          tog.classList.toggle('on');
-          // Note: preview is independent of enabled — toggling enabled does NOT
-          // affect what's in the preview list. Preview list is the authoritative
-          // source of what's applied to the rendered view.
           scheduleSave();
+          // Switching a scenario off also stops its preview (Preview needs it on).
+          if (sc.enabled === false && (state._previewScenarioIds || []).includes(id)) setPreviewMode(state._previewScenarioIds.filter(x => x !== id));
           renderScenarios();
+          if (typeof renderDecisions === 'function') renderDecisions();
         }
       });
     });
@@ -13057,18 +13103,22 @@ function renderScenarios() {
       });
     });
     listEl.querySelectorAll('[data-sc-uncommit]').forEach(btn => {
-      btn.addEventListener('click', () => uncommitScenario(btn.dataset.scUncommit));
+      btn.addEventListener('click', () => { uncommitScenario(btn.dataset.scUncommit); renderScenarios(); if (typeof renderDecisions === 'function') renderDecisions(); });
     });
     listEl.querySelectorAll('[data-sc-preview]').forEach(btn => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.scPreview;
         togglePreviewScenario(id);
+        renderScenarios();
+        if (typeof renderDecisions === 'function') renderDecisions();
       });
     });
     listEl.querySelectorAll('[data-sc-commit]').forEach(btn => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.scCommit;
         commitScenarioToBase(id);
+        renderScenarios();
+        if (typeof renderDecisions === 'function') renderDecisions();
       });
     });
   }
