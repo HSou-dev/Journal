@@ -401,6 +401,8 @@ input::placeholder { color: var(--ink-muted); }
 .inst-headline-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-muted); }
 .inst-headline-val { font-size: 18px; font-weight: 700; color: var(--gold-bright); font-family: 'JetBrains Mono', monospace; }
 .inst-action-btn { flex: 1; font-size: 13px; padding: 8px; }
+.pj-click > th { cursor: pointer; }
+.pj-click > th:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
 .inst-menu { background: var(--bg-raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-lg); z-index: 1000; min-width: 220px; padding: 6px; }
 .inst-menu-item { display: block; width: 100%; text-align: left; background: transparent; border: none; color: var(--ink); padding: 11px 13px; border-radius: 7px; cursor: pointer; font-size: 14px; font-family: 'DM Sans', sans-serif; white-space: nowrap; }
 .inst-menu-item:hover { background: var(--accent-soft); color: var(--gold-bright); }
@@ -1656,31 +1658,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
         <div class="field"><label>Plan from <span class="opt">horizon start</span></label><input type="month" id="horizonStartInput" /></div>
         <div class="field"><label>Plan until <span class="opt">projection horizon</span></label><input type="month" id="horizonEndInput" /></div>
       </div>
-      <div id="incrementMonthSection" style="margin-top:20px;">
-        <div class="subsection-title" style="margin-bottom:8px;">Salary <em>increment month</em></div>
-        <p style="font-size:12.5px;color:var(--ink-muted);margin-bottom:14px;font-style:italic;">In India, appraisals are typically in April and new salaries take effect from May 1. Adjust if your employer follows a different cycle. This only affects salary; expenses and investments use the default April cycle.</p>
-        <div class="form-grid" id="incrementMonthGrid">
-          <div class="field" id="p1IncrField"><label id="p1IncrLabel">Your salary increment month</label>
-            <select id="p1IncrMonth">
-              <option value="1">January</option><option value="2">February</option><option value="3">March</option>
-              <option value="4" selected>April (default — Indian FY)</option><option value="5">May</option>
-              <option value="6">June</option><option value="7">July</option><option value="8">August</option>
-              <option value="9">September</option><option value="10">October</option><option value="11">November</option>
-              <option value="12">December</option>
-            </select>
-            <span class="hint">New salary visible from the month <em>after</em> this (e.g. April → effective May 1)</span>
-          </div>
-          <div class="field" id="p2IncrField" style="display:none;"><label id="p2IncrLabel">Partner's salary increment month</label>
-            <select id="p2IncrMonth">
-              <option value="1">January</option><option value="2">February</option><option value="3">March</option>
-              <option value="4" selected>April (default)</option><option value="5">May</option>
-              <option value="6">June</option><option value="7">July</option><option value="8">August</option>
-              <option value="9">September</option><option value="10">October</option><option value="11">November</option>
-              <option value="12">December</option>
-            </select>
-          </div>
-        </div>
-      </div>
+      
       <div class="callout" style="margin-top:20px;"><strong>How increment timing works.</strong> If you onboard <strong>before April 1</strong>, your inputs reflect the current year's salary — the first increment lands in <strong>May of this year</strong>. If you onboard <strong>on or after April 1</strong>, it's assumed you're entering next year's salary (since the April payout happened) — so the first increment lands in <strong>May of next year</strong>. You can override the appraisal month above.</div>
       <div class="wiz-nav"><div></div><div class="wiz-nav-right"><button class="btn" id="step1Next">Next — Income →</button></div></div>
     </div>
@@ -1706,14 +1684,23 @@ tr:hover td { background: rgba(255,255,255,0.01); }
       <div class="subsection">
         <div class="subsection-title">One-off <em>income</em> <span style="font-style:italic;color:var(--ink-muted);font-size:13px;font-weight:400;">(optional)</span></div>
         <div class="subsection-desc">Bonuses, tax refunds, gifts, consulting payments scheduled in specific months.</div>
-        <div class="repeater-wrap" id="incomeOneOffs"></div>
-        <button class="add-btn" id="addIncomeOneOff">+ Add one-off income</button>
+        <div class="callout" style="margin-top:8px;">Planned one-offs, income and expenses, now live in one list. <button class="btn ghost" type="button" data-open-oneoffs style="margin-left:6px;">Open planned one-offs</button></div>
+      </div>
+      <div class="subsection">
+        <div class="subsection-title">Raises</div>
+        <div class="subsection-desc">How salaries grow: one growth rate, each person's appraisal month, and any year that is different (a job switch with no raise, a new appraisal cycle). This is the only place these are set.</div>
+        <div id="incomeRaises"></div>
       </div>
       <div class="subsection">
         <div class="subsection-title">Variable <em>income</em> <span style="font-style:italic;color:var(--ink-muted);font-size:13px;font-weight:400;">(optional)</span></div>
         <div class="subsection-desc">Override salary for specific months — freelance, bench months, partial months. The override replaces the base salary for that person in that month.</div>
         <div class="repeater-wrap" id="incomeOverrideList"></div>
         <button class="add-btn" id="addIncomeOverride">+ Add variable month</button>
+      </div>
+      <div class="subsection" id="incomeTimelineSection">
+        <div class="subsection-title">Salary <em>timeline</em></div>
+        <div class="subsection-desc">Month by month, what each salary is in your plan and why: the base figure, a raise, a known month you entered above, or what you actually logged in the Journal. Read-only; updates when you save.</div>
+        <div id="incomeTimeline"></div>
       </div>
       <div class="wiz-nav"><button class="btn ghost" id="step2Prev">← Back</button><div class="wiz-nav-right"><button class="btn" id="step2Next">Next — Expenses →</button></div></div>
     </div>
@@ -1734,8 +1721,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
       <div class="subsection">
         <div class="subsection-title">One-off <em>expenses</em> <span style="font-style:italic;color:var(--ink-muted);font-size:13px;font-weight:400;">(optional)</span></div>
         <div class="subsection-desc">Planned big spends — a trip, a wedding, appliance purchase, annual premiums. This section is for <em>future</em> projected spends; to log a one-time expense in the current or a past month, add it on the Journal page (choose the “One-time expense” category).</div>
-        <div class="repeater-wrap" id="expenseOneOffs"></div>
-        <button class="add-btn" id="addExpenseOneOff">+ Add one-off expense</button>
+        <div class="callout" style="margin-top:8px;">Planned one-offs, income and expenses, now live in one list. <button class="btn ghost" type="button" data-open-oneoffs style="margin-left:6px;">Open planned one-offs</button></div>
       </div>
       <div class="wiz-nav"><button class="btn ghost" id="step3Prev">← Back</button><div class="wiz-nav-right"><button class="btn" id="step3Next">Next — EMIs →</button></div></div>
     </div>
@@ -1858,11 +1844,8 @@ tr:hover td { background: rgba(255,255,255,0.01); }
     <div class="nav-item" data-target="budget"><span class="dot"></span>Projection</div>
     <div class="nav-item" data-target="networth"><span class="dot"></span>Net Worth</div>
     <div class="nav-label">Analysis</div>
-    <div class="nav-item" data-target="scenarios"><span class="dot"></span>Scenarios</div>
     <div class="nav-item" data-target="decisions"><span class="dot"></span>Decisions</div>
     <div class="nav-label">Configure</div>
-    <div class="nav-item" data-target="instruments"><span class="dot"></span>Instruments</div>
-    <div class="nav-item" data-target="emiCalc"><span class="dot"></span>EMI Calculator</div>
     <div class="nav-item" data-target="settings"><span class="dot"></span>Rates &amp; Assumptions</div>
     <div class="nav-item" data-target="editData"><span class="dot"></span>Edit balances</div>
   </aside>
@@ -1974,35 +1957,31 @@ tr:hover td { background: rgba(255,255,255,0.01); }
       <div class="card"><div class="card-head">Wealth Growth vs Contributions · what compounding earns you</div><div class="chart-wrap tall"><canvas id="cCompound"></canvas></div></div>
     </section>
 
-    <section class="section" id="scenarios">
-      <h1 class="section-title">What if you <em>actually</em> did it?</h1>
-      <p class="section-sub">Plan around real decisions — buy a house, take a sabbatical, have a child, retire early. Stack scenarios together to see their combined effect on your net worth.</p>
-      <div id="scList" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:16px;"></div>
-      <div style="margin-bottom:24px;"><button class="btn" id="scAdd">+ Add a scenario</button></div>
-      <div class="card" style="margin-bottom:16px;"><div class="card-head">Net Worth · Base vs Scenarios</div><div class="chart-wrap tall"><canvas id="scComparison"></canvas></div></div>
-      <div class="card"><div class="card-head">Ending Net Worth · by scenario</div><div class="chart-wrap"><canvas id="scEnding"></canvas></div></div>
-    </section>
+    
 
     <section class="section" id="decisions">
       <h1 class="section-title">Should you, and <em>when</em>?</h1>
-      <p class="section-sub">A scenario is something you assume will happen. A decision is a question you're answering. Each one is tested against your real logged numbers, with your enabled scenarios as the backdrop — so a car is judged in a world that already has the child, the loan closing, and everything else you expect.</p>
+      <p class="section-sub">Your scenarios are things that may happen: a car, a child, a raise, a new SIP. Set each one <strong>Off</strong>, <strong>Trying it out</strong> (shown on every page and used as background for your questions) or <strong>In my plan</strong>. Then ask a question about any purchase or SIP: it is answered against your real logged numbers, with everything you are trying out or have in your plan as the background.</p>
 
       <div class="card" style="margin-bottom:16px;">
-        <div class="card-head">Assumptions in play</div>
-        <div style="font-size:12px;color:var(--ink-muted);margin-bottom:10px;line-height:1.6;">Switch these on and off to see how each one moves the answer below. Everything here is applied to every decision.</div>
-        <div id="dcScenToggles"></div>
-        <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;">
-          <button class="btn ghost" id="dcAddScen" style="font-size:11.5px;padding:5px 11px;">+ Add an assumption</button>
+        <div class="card-head">Your scenarios</div>
+        <div id="scList" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-bottom:12px;"></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn" id="scAdd">+ Add a scenario</button>
           <button class="btn ghost" id="dcMeasure" style="font-size:11.5px;padding:5px 11px;">Measure what each one costs</button>
         </div>
         <div id="dcScenImpact" style="margin-top:10px;"></div>
       </div>
 
+      <div class="card-head" style="margin:6px 0 10px;">Questions</div>
       <div id="dcList" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:16px;"></div>
-      <div style="margin-bottom:20px;"><button class="btn" id="dcAdd">+ Ask a new question</button></div>
+      <div style="margin-bottom:20px;display:flex;gap:8px;flex-wrap:wrap;"><button class="btn" id="dcAdd">+ Ask a new question</button><button class="btn ghost" id="dcLoanCalc">Loan calculator</button></div>
 
       <div id="dcCompare" style="margin-bottom:16px;"></div>
       <div id="dcDetail"></div>
+
+      <div class="card" style="margin:16px 0;"><div class="card-head">Net Worth · Base vs Scenarios</div><div class="chart-wrap tall"><canvas id="scComparison"></canvas></div></div>
+      <div class="card"><div class="card-head">Ending Net Worth · by scenario</div><div class="chart-wrap"><canvas id="scEnding"></canvas></div></div>
     </section>
 
     <!-- Decision editor modal -->
@@ -2056,43 +2035,11 @@ tr:hover td { background: rgba(255,255,255,0.01); }
       </div>
     </div>
 
-    <div class="tx-modal-overlay" id="instHistoryModal">
-      <div class="tx-modal" style="max-width:520px;">
-        <div class="tx-modal-head"><div class="tx-modal-title" id="instHistoryTitle">History</div><button class="tx-modal-close" data-insthist-close>×</button></div>
-        <div class="tx-modal-body">
-          <div id="instHistoryBody"></div>
-        </div>
-        <div class="tx-modal-foot">
-          <button class="btn ghost" data-insthist-close>Close</button>
-        </div>
-      </div>
-    </div>
+    
 
-    <div class="tx-modal-overlay" id="instCloseModal">
-      <div class="tx-modal" style="max-width:440px;">
-        <div class="tx-modal-head"><div class="tx-modal-title" id="instCloseTitle">Close instrument</div><button class="tx-modal-close" data-instclose-cancel>×</button></div>
-        <div class="tx-modal-body">
-          <div id="instCloseBody"></div>
-        </div>
-        <div class="tx-modal-foot">
-          <button class="btn ghost" data-instclose-cancel>Cancel</button>
-          <button class="btn" id="instCloseConfirm">Close &amp; redeem</button>
-        </div>
-      </div>
-    </div>
+    
 
-    <div class="tx-modal-overlay" id="timelineModal">
-      <div class="tx-modal" style="max-width:520px;">
-        <div class="tx-modal-head"><div class="tx-modal-title" id="timelineTitle">Manage timeline</div><button class="tx-modal-close" data-timeline-close>×</button></div>
-        <div class="tx-modal-body">
-          <div id="timelineFields"></div>
-        </div>
-        <div class="tx-modal-foot">
-          <button class="btn ghost" data-timeline-close>Cancel</button>
-          <button class="btn" id="timelineSave">Save timeline</button>
-        </div>
-      </div>
-    </div>
+    
 
     <section class="section" id="settings">
       <h1 class="section-title">Rates &amp; <em>assumptions</em>.</h1>
@@ -2116,17 +2063,9 @@ tr:hover td { background: rgba(255,255,255,0.01); }
       </div>
     </section>
 
-    <section class="section" id="emiCalc">
-      <h1 class="section-title">EMI <em>calculator</em>.</h1>
-      <p class="section-sub">Work out when any loan closes, the total interest, and how prepayments or a higher EMI speed it up. Load one of your loans or enter a custom one — then apply the result to your projection.</p>
-      <div id="emiCalcBody"></div>
-    </section>
+    
 
-    <section class="section" id="instruments">
-      <h1 class="section-title">Your <em>instruments</em>.</h1>
-      <p class="section-sub">Manage your investments and loans — adjust amounts, schedule step-ups, pauses, or close them out. Changes save and recompute instantly. To add a new instrument, use Edit balances.</p>
-      <div id="instrumentsBody"></div>
-    </section>
+    
 
     <section class="section" id="editData">
       <h1 class="section-title">Edit your <em>inputs</em>.</h1>
@@ -2159,11 +2098,8 @@ tr:hover td { background: rgba(255,255,255,0.01); }
     <div class="drawer-item" data-target="dashboard">Dashboard</div>
     <div class="drawer-item" data-target="networth">Net Worth</div>
     <div class="drawer-label">Analysis</div>
-    <div class="drawer-item" data-target="scenarios">Scenarios</div>
     <div class="drawer-item" data-target="decisions">Decisions</div>
     <div class="drawer-label">Configure</div>
-    <div class="drawer-item" data-target="instruments">Instruments</div>
-    <div class="drawer-item" data-target="emiCalc">EMI Calculator</div>
     <div class="drawer-item" data-target="settings">Rates &amp; Assumptions</div>
     <div class="drawer-item" data-target="editData">Edit balances</div>
     <div class="drawer-label">Appearance</div>
@@ -2277,7 +2213,59 @@ tr:hover td { background: rgba(255,255,255,0.01); }
   </div>
 </div>
 
-<div id="txModalOverlay" class="tx-modal-overlay">
+<!-- Instrument pop-ups live outside #appWrap so they also open from Edit balances (v2026.12.01.04). -->
+    <div class="tx-modal-overlay" id="timelineModal">
+      <div class="tx-modal" style="max-width:520px;">
+        <div class="tx-modal-head"><div class="tx-modal-title" id="timelineTitle">Manage timeline</div><button class="tx-modal-close" data-timeline-close>×</button></div>
+        <div class="tx-modal-body">
+          <div id="timelineFields"></div>
+        </div>
+        <div class="tx-modal-foot">
+          <button class="btn ghost" data-timeline-close>Cancel</button>
+          <button class="btn" id="timelineSave">Save timeline</button>
+        </div>
+      </div>
+    </div>
+    <div class="tx-modal-overlay" id="instCloseModal">
+      <div class="tx-modal" style="max-width:440px;">
+        <div class="tx-modal-head"><div class="tx-modal-title" id="instCloseTitle">Close instrument</div><button class="tx-modal-close" data-instclose-cancel>×</button></div>
+        <div class="tx-modal-body">
+          <div id="instCloseBody"></div>
+        </div>
+        <div class="tx-modal-foot">
+          <button class="btn ghost" data-instclose-cancel>Cancel</button>
+          <button class="btn" id="instCloseConfirm">Close &amp; redeem</button>
+        </div>
+      </div>
+    </div>
+    <div class="tx-modal-overlay" id="instHistoryModal">
+      <div class="tx-modal" style="max-width:520px;">
+        <div class="tx-modal-head"><div class="tx-modal-title" id="instHistoryTitle">History</div><button class="tx-modal-close" data-insthist-close>×</button></div>
+        <div class="tx-modal-body">
+          <div id="instHistoryBody"></div>
+        </div>
+        <div class="tx-modal-foot">
+          <button class="btn ghost" data-insthist-close>Close</button>
+        </div>
+      </div>
+    </div>
+    <div class="tx-modal-overlay" id="oneOffModal">
+      <div class="tx-modal" style="max-width:760px;">
+        <div class="tx-modal-head"><div class="tx-modal-title">Planned one-offs</div><button class="tx-modal-close" data-oneoff-close>&times;</button></div>
+        <div class="tx-modal-body" id="oneOffBody"></div>
+        <div class="tx-modal-foot"><button class="btn ghost" data-oneoff-close>Cancel</button><button class="btn" id="oneOffSave">Save</button></div>
+      </div>
+    </div>
+    <div class="tx-modal-overlay" id="emiCalcModal">
+      <div class="tx-modal" style="max-width:940px;">
+        <div class="tx-modal-head"><div class="tx-modal-title">Loan calculator</div><button class="tx-modal-close" data-emicalc-close>&times;</button></div>
+        <div class="tx-modal-body">
+          <div style="font-size:12px;color:var(--ink-muted);line-height:1.6;margin-bottom:10px;">When a loan closes, the total interest, and how a prepayment or a higher EMI speeds it up. With one of your loans loaded, “Apply to projection” updates its plan.</div>
+          <div id="emiCalcBody"></div>
+        </div>
+      </div>
+    </div>
+    <div id="txModalOverlay" class="tx-modal-overlay">
   <div class="tx-modal" role="dialog" aria-modal="true">
     <div class="tx-modal-head">
       <div class="tx-modal-title" id="txModalTitle">New expense</div>
@@ -2387,7 +2375,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.01.04';
+const APP_VERSION = '2026.12.03.01';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -2723,6 +2711,25 @@ function migrateState(s) {
         (s._txDerivedOneOffs || []).forEach(d => { if (d && d._fromTx === t.id) d._linked = { id: o.id, month: ym }; });
       });
       s._incomeLinkMigrated = true;
+    }
+    // v2026.12.01.04: one state per scenario, and questions linked to scenarios. Runs once.
+    //  - previewed -> Trying it out; committed -> In my plan; everything else -> Off (the old
+    //    'enabled'-only assumptions are switched off, as agreed with the user).
+    //  - each purchase question without a scenario gets one (Off) holding its inputs, and reads
+    //    them from there from now on. Nothing is merged: look-alikes are flagged on the card.
+    if (!s._scStateMigrated) {
+      const pv = (s._previewMode && Array.isArray(s._previewScenarioIds)) ? s._previewScenarioIds : [];
+      (s.scenarios || []).forEach(sc => { if (sc && !sc.committed) sc.enabled = pv.includes(sc.id); });
+      (s.decisions || []).forEach(d => {
+        if (!d || !d.params || d.params.purchaseKind === 'invest' || d.scenarioId) return;
+        const id = 'sc_' + Math.random().toString(36).slice(2, 9);
+        const params = {};
+        ['month','purchaseKind','cost','downMode','downPct','downAmount','loanYears','loanRate'].forEach(k => { if (d.params[k] !== undefined) params[k] = d.params[k]; });
+        if (!Array.isArray(s.scenarios)) s.scenarios = [];
+        s.scenarios.push({ id, type: 'house', name: d.name || 'Purchase', enabled: false, params });
+        d.scenarioId = id;
+      });
+      s._scStateMigrated = true;
     }
   }
 
@@ -3168,6 +3175,7 @@ function fmtAxis(v) {
 
 function showStep(n) {
   currentStep = n;
+  if (n === 2) { try { _renderIncomeRaises(); _renderIncomeTimeline(); } catch (e) {} }
   // Mark body so mobile bottom nav + FAB stay hidden during onboarding wizard.
   document.body.classList.remove('app-active', 'auth-active');
   document.body.classList.add('wizard-active');
@@ -3222,24 +3230,60 @@ function saveStep(step) {
       state.p1Other  = Number(document.getElementById('p1Other').value)  || 0;
       state.p2Salary = Number(document.getElementById('p2Salary').value) || 0;
       state.p2Other  = Number(document.getElementById('p2Other').value)  || 0;
-      state.incomeOneOffs = readOneOffs('incomeOneOffs');
+      // Planned one-offs are edited in the one Planned one-offs list (step 4), not here.
       state.incomeOverrides = readIncomeOverrides();
+      _readIncomeRaises();   // raises live here now (step 6)
       break;
     case 3:
       getExpenseCats().forEach(c => { const _el = document.getElementById(c.key); if (_el) state[c.key] = Number(_el.value) || 0; });
       state.plannedSavingsTransfer = Number((document.getElementById('plannedSavingsTransfer')||{}).value) || 0;
-      {
-        // The edit form only renders future/recurring one-offs, so readOneOffs returns just those.
-        // Re-attach legacy past/current non-recurring one-offs (hidden from the form) so they are
-        // never dropped — they stay counted via the planned path, per the agreed behavior.
-        const _s3NowYM = (function(){ const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0'); })();
-        const kept = (state.expenseOneOffs || []).filter(o => o && !((o.month && o.month > _s3NowYM) || o.repeat));
-        state.expenseOneOffs = kept.concat(readOneOffs('expenseOneOffs'));
-      }
+      // Planned one-offs are edited in the one Planned one-offs list (step 4), not here.
       break;
     case 4: state.emis = readEMIs(); break;
-    case 5: state.investments = readInvestments(); break;
-    case 6: state.accounts = readAccounts(); break;
+    case 5: {
+      // Step 5: a changed investment value in Edit balances is RECORDED as a "Value update" in
+      // that investment's history (no money moved, so no Journal entry). Not in first-time setup.
+      const before = {};
+      (state.investments || []).forEach(v => { if (v) before[v.id + '|' + v.name] = Number(v.balance) || 0; });
+      const next = readInvestments();
+      if (state._editMode) next.forEach(v => {
+        const k = v.id + '|' + v.name;
+        if (!(k in before)) return;   // a new investment: the typed figure is its starting point
+        const from = before[k], to = Number(v.balance) || 0;
+        if (Math.abs(to - from) < 0.005) return;
+        v.events = (v.events || []).concat([{ type: 'valueUpdate', month: _nowYMkey(), date: _todayISODate(), from, to, source: 'editBalances' }]);
+      });
+      state.investments = next;
+      break;
+    }
+    case 6: {
+      // Step 5: a changed account balance in Edit balances is recorded as an Adjustment in the
+      // Journal for the difference (dated today), so the account's list explains the new balance
+      // and its starting point stays put. Not for new accounts, a type change or first-time setup.
+      const before = {};
+      (state.accounts || []).forEach(a => { if (a) before[a.id] = { bal: Number(a.openingBalance) || 0, type: a.type }; });
+      const next = readAccounts();
+      const pending = [];
+      if (state._editMode) next.forEach(a => {
+        const b = before[a.id];
+        if (!b || b.type !== a.type) return;
+        const diff = (Number(a.openingBalance) || 0) - b.bal;
+        if (Math.abs(diff) < 0.005) return;
+        a.openingBalance = b.bal;          // the adjustment below moves it to the new figure
+        pending.push({ a, diff });
+      });
+      state.accounts = next;
+      pending.forEach(({ a, diff }) => {
+        // Asset: add = up. Liability (stored negative): add = owe more = down.
+        const dir = a.type === 'liability' ? (diff < 0 ? 'add' : 'subtract') : (diff > 0 ? 'add' : 'subtract');
+        const tx = { id: 'tx_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6), type: 'adjustment', accountId: a.id,
+                     amount: Math.abs(diff), direction: dir, date: _todayISODate(), note: 'Balance correction in Edit balances', source: 'editBalances', isHiddenSpending: false };
+        state.transactions = state.transactions || [];
+        state.transactions.push(tx);
+        if (typeof window.applyTransactionDelta === 'function') window.applyTransactionDelta(tx, +1);
+      });
+      break;
+    }
     case 7: saveRetirementStep(); break;
     case 8: readRates(); break;
   }
@@ -3915,7 +3959,8 @@ function computeScenarioEffects(scenarios, monthsMeta, n, salaryGrowth, expenseG
         scRows.push({
           label: o.note ? `${o.note}${freqLabel}` : `Income${freqLabel} (${o.month})`,
           kind: 'income',
-          values: row
+          values: row,
+          incomeEvent: true
         });
       });
       (p.expenseOneOffs || []).forEach(o => {
@@ -4198,6 +4243,7 @@ function applyRevisions(scenarios, monthsMeta, n, ctx, expenseMul, contribMul, e
 
 function addOneOffRow(containerId, data={}) {
   const c = document.getElementById(containerId);
+  if (!c) return;   // the step editors were replaced by the one Planned one-offs list
   const row = document.createElement('div');
   row.className = 'rep-row emi';
   row.style.gridTemplateColumns = '1fr 1fr 2fr auto';
@@ -4237,7 +4283,9 @@ function addEmiRow(data={}) {
   if (tbtn) {
     const refreshBadge = () => { tbtn.classList.toggle('has-events', (row._events||[]).length > 0); };
     refreshBadge();
-    tbtn.addEventListener('click', () => openTimelineEditor('emi', row, refreshBadge));
+    tbtn.textContent = 'Actions ▾';
+    tbtn.title = 'Step up / pause, close or settle early, payments & history';
+    tbtn.addEventListener('click', (e) => { e.stopPropagation(); _editRowMenu(tbtn, 'emi', row, refreshBadge); });
   }
   if (typeof _refreshInstrumentRowClosed === 'function') _refreshInstrumentRowClosed(row, 'emi');
   row.querySelector('.del-btn').addEventListener('click', () => row.remove());
@@ -4275,11 +4323,12 @@ function addInvestmentRow(data={}) {
   const tlBtn = document.createElement('button');
   // Labelled rather than an ellipsis: both instrument types have always had this control,
   // but behind a bare glyph nobody finds "close and redeem" without being told it is there.
-  tlBtn.className = 'sc-timeline-btn'; tlBtn.type = 'button'; tlBtn.textContent = 'Close / timeline';
-  tlBtn.title = 'Manage timeline (step-up / pause / close & redeem)';
+  tlBtn.className = 'sc-timeline-btn'; tlBtn.type = 'button'; tlBtn.textContent = 'Actions ▾';
+  tlBtn.title = 'Add funds, redeem, step up / pause, close & redeem, history';
   const refreshBadge = () => { tlBtn.classList.toggle('has-events', (row._events||[]).length > 0); };
   refreshBadge();
-  tlBtn.addEventListener('click', () => openTimelineEditor('investment', row, refreshBadge));
+  tlBtn.addEventListener('click', (e) => { e.stopPropagation(); _editRowMenu(tlBtn, 'investment', row, refreshBadge); });
+  { const vn = _investmentValueNow(data); if (vn != null) { const d = document.createElement('div'); d.className = 'inv-valnow'; d.style.cssText = 'grid-column:1 / -1;font-size:11.5px;color:var(--ink-muted);margin-top:-4px;'; d.textContent = 'Value now: ' + fmtMoney(vn); row.appendChild(d); } }
   setTimeout(() => { if (typeof _refreshInstrumentRowClosed === 'function') _refreshInstrumentRowClosed(row, 'investment'); }, 0);
   const del = document.createElement('button');
   del.className = 'del-btn'; del.innerHTML = '×'; del.title = 'Remove';
@@ -4418,8 +4467,130 @@ function _refreshOneOffLinkPicker(preselectId) {
     : 'Leave unlinked if this is not part of anything you planned.';
 }
 
+// Planned expense occurrences come from the engine (plannedExpenseOcc), so the Journal offers
+// exactly what the plan counts: monthly items, yearly repeats with growth, and end months.
+let _poCache = { key: null, p: null }, _poBusy = false;
+function _plannedOccProjection(ym) {
+  const end = (ym && ym > (state.horizonEnd || '')) ? ym : state.horizonEnd;
+  const key = JSON.stringify([state.horizonStart, end, state.expenseOneOffs, state.incomeOneOffs, state.expenseGrowthRate, state.salaryGrowthRate, state.expenseBumpMonth]);
+  if (_poCache.key === key) return _poCache.p;
+  if (_poBusy) return null;
+  _poBusy = true;
+  try { _poCache = { key, p: runProjection({ scenarios: [], horizonEnd: end }) }; }
+  catch (e) { _poCache = { key: null, p: null }; }
+  finally { _poBusy = false; }
+  return _poCache.p;
+}
+// ---- One list of planned one-offs (step 4) --------------------------------------------------
+// Your own planned income and expense one-offs, editable, plus those coming from scenarios IN
+// YOUR PLAN (read-only, edited in Decisions). Every item: once / every month / every year, with
+// an optional end month. Saved to state.expenseOneOffs / state.incomeOneOffs, ids preserved so
+// Journal links keep working.
+let _ooShowPast = false;
+function _ooRowHtml(o) {
+  const MON = (o.frequency || (o.repeat ? 'yearly' : 'once'));
+  const cur = currencySymbol();
+  return `<div class="rep-row" data-oo-row data-oo-id="${escapeHtml(o.id || '')}" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr)) auto;gap:8px;align-items:end;margin-bottom:8px;">
+    <div class="field"><label>Type</label><select data-oo="kind"><option value="expense" ${o.kind === 'expense' ? 'selected' : ''}>Expense</option><option value="income" ${o.kind === 'income' ? 'selected' : ''}>Income</option></select></div>
+    <div class="field" style="grid-column:span 2;"><label>Description</label><input type="text" data-oo="note" value="${escapeHtml(o.note || '')}" placeholder="e.g. Annual bonus, Insurance" /></div>
+    <div class="field"><label>From</label><input type="month" data-oo="month" value="${o.month || ''}" /></div>
+    <div class="field"><label>Amount</label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-oo="amount" min="0" step="any" value="${o.amount || ''}" /></div></div>
+    <div class="field"><label>Repeats</label><select data-oo="frequency">${[['once','Once'],['monthly','Every month'],['yearly','Every year']].map(([v,l]) => `<option value="${v}" ${MON === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div class="field"><label>Until (optional)</label><input type="month" data-oo="endMonth" value="${o.endMonth || ''}" ${MON === 'once' ? 'disabled' : ''} /></div>
+    <button class="del-btn" data-oo-del title="Remove">×</button>
+  </div>`;
+}
+function _ooScenarioItems() {
+  const out = [];
+  (state.scenarios || []).filter(sc => sc && sc.committed).forEach(sc => {
+    const p = sc.params || {};
+    if (sc.type === 'custom') {
+      (p.incomeOneOffs || []).forEach(o => out.push({ kind: 'Income', note: o.note || 'Income', month: o.month, amount: o.amount, freq: o.frequency || 'once', sc }));
+      (p.expenseOneOffs || []).forEach(o => out.push({ kind: 'Expense', note: o.note || 'Expense', month: o.month, amount: o.amount, freq: o.frequency || 'once', sc }));
+    } else if (sc.type === 'kid' && Number(p.lumpSum) > 0) out.push({ kind: 'Expense', note: 'Upfront cost', month: p.startMonth, amount: p.lumpSum, freq: 'once', sc });
+    else if (sc.type === 'house' && p.month) { const d = _dcDown(p); if (d > 0) out.push({ kind: 'Expense', note: 'Down payment', month: p.month, amount: d, freq: 'once', sc }); }
+  });
+  return out.sort((a, b) => (a.month || '').localeCompare(b.month || ''));
+}
+function openOneOffModal() {
+  const now = _nowYMkey();
+  const own = [].concat((state.expenseOneOffs || []).map(o => Object.assign({ kind: 'expense' }, o)), (state.incomeOneOffs || []).map(o => Object.assign({ kind: 'income' }, o)))
+    .sort((a, b) => (a.month || '').localeCompare(b.month || ''));
+  const isPast = o => (o.frequency || (o.repeat ? 'yearly' : 'once')) === 'once' ? (o.month || '') < now : !!(o.endMonth && o.endMonth < now);
+  const shown = own.filter(o => _ooShowPast || !isPast(o));
+  const hiddenN = own.length - shown.length;
+  const sc = _ooScenarioItems();
+  const freqL = f => f === 'monthly' ? 'every month' : f === 'yearly' ? 'every year' : 'once';
+  document.getElementById('oneOffBody').innerHTML = `
+    <div style="font-size:12px;color:var(--ink-muted);line-height:1.6;margin-bottom:10px;">Planned income and expenses that are not part of your monthly budget: a bonus, insurance, a trip. In the Journal, an entry linked to one of these replaces it rather than adding to it.</div>
+    <div id="ooList">${shown.map(_ooRowHtml).join('') || '<div style="font-size:12.5px;color:var(--ink-muted);font-style:italic;margin-bottom:8px;">Nothing planned yet.</div>'}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 14px;">
+      <button class="btn ghost" type="button" id="ooAdd">+ Add planned one-off</button>
+      ${hiddenN ? `<button class="btn ghost" type="button" id="ooPast">${_ooShowPast ? 'Hide' : 'Show'} past items (${hiddenN})</button>` : ''}
+    </div>
+    ${sc.length ? `<div style="font-size:12px;font-weight:600;margin-bottom:6px;">From scenarios in your plan <span style="font-weight:400;color:var(--ink-muted);">· edit these in Decisions</span></div>
+      ${sc.map(x => `<div style="display:flex;justify-content:space-between;gap:10px;font-size:12.5px;padding:6px 0;border-top:1px solid var(--line);"><span>${escapeHtml(x.kind)} · ${escapeHtml(x.note)} <span style="color:var(--ink-muted);">(${escapeHtml(x.sc.name || x.sc.type)})</span></span><span style="color:var(--ink-muted);white-space:nowrap;">${escapeHtml(x.month || '')} · ${fmtMoney(Number(x.amount) || 0)} · ${freqL(x.freq)}</span></div>`).join('')}` : ''}`;
+  const body = document.getElementById('oneOffBody');
+  const wireRow = row => {
+    row.querySelector('[data-oo-del]').addEventListener('click', () => row.remove());
+    const f = row.querySelector('[data-oo="frequency"]'), e = row.querySelector('[data-oo="endMonth"]');
+    f.addEventListener('change', () => { e.disabled = f.value === 'once'; if (e.disabled) e.value = ''; });
+  };
+  body.querySelectorAll('[data-oo-row]').forEach(wireRow);
+  document.getElementById('ooAdd').addEventListener('click', () => {
+    const list = document.getElementById('ooList');
+    if (!list.querySelector('[data-oo-row]')) list.innerHTML = '';
+    list.insertAdjacentHTML('beforeend', _ooRowHtml({ kind: 'expense', month: shiftMonth(now, 1), frequency: 'once' }));
+    wireRow(list.lastElementChild);
+  });
+  const past = document.getElementById('ooPast');
+  if (past) past.addEventListener('click', () => { _ooSaveFromForm(false); _ooShowPast = !_ooShowPast; openOneOffModal(); });
+  openScModal('oneOffModal');
+}
+// Read the form into state. Items not shown (past ones while hidden) are kept as they were.
+function _ooSaveFromForm(close) {
+  const now = _nowYMkey();
+  const rows = [...document.querySelectorAll('#ooList [data-oo-row]')];
+  const shownIds = new Set(rows.map(r => r.dataset.ooId).filter(Boolean));
+  const isPast = o => (o.frequency || (o.repeat ? 'yearly' : 'once')) === 'once' ? (o.month || '') < now : !!(o.endMonth && o.endMonth < now);
+  const keepHidden = list => (list || []).filter(o => o && !shownIds.has(o.id) && !_ooShowPast && isPast(o));
+  const exp = keepHidden(state.expenseOneOffs), inc = keepHidden(state.incomeOneOffs);
+  rows.forEach(r => {
+    const g = k => (r.querySelector(`[data-oo="${k}"]`) || {}).value || '';
+    const kind = g('kind'), month = g('month'), amount = Number(g('amount')) || 0, note = g('note').trim();
+    const frequency = g('frequency') || 'once', endMonth = frequency === 'once' ? '' : g('endMonth');
+    if (!month || !amount) return;
+    const id = r.dataset.ooId || ((kind === 'income' ? 'io_' : 'xo_') + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+    const item = { id, month, amount, note, frequency, repeat: frequency === 'yearly' };
+    if (endMonth) item.endMonth = endMonth;
+    (kind === 'income' ? inc : exp).push(item);
+  });
+  state.expenseOneOffs = exp; state.incomeOneOffs = inc;
+  scheduleSave();
+  if (close) { closeScModal('oneOffModal'); if (typeof renderAll === 'function') renderAll(); if (typeof renderEditGrid === 'function') renderEditGrid(); }
+}
+(function wireOneOffModal() {
+  const wire = () => {
+    const save = document.getElementById('oneOffSave');
+    if (!save || save.dataset.wired) return;
+    save.dataset.wired = '1';
+    save.addEventListener('click', () => _ooSaveFromForm(true));
+    document.querySelectorAll('[data-oneoff-close]').forEach(b => b.addEventListener('click', () => closeScModal('oneOffModal')));
+    document.addEventListener('click', e => { if (e.target.closest('[data-open-oneoffs]')) { e.preventDefault(); openOneOffModal(); } });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
+})();
+
 function plannedOneOffsInMonth(ym) {
   if (!ym) return [];
+  const _pp = _plannedOccProjection(ym);
+  if (_pp && (_pp.isos || []).indexOf(ym) >= 0) {
+    const out = (_pp.plannedExpenseOcc || []).filter(o => o.month === ym).map(o => ({ id: o.id, note: o.note, amount: o.amount }));
+    _committedLumpsInMonth(ym).forEach(x => out.push(x));
+    return out;
+  }
+  // Outside the projected months (before the plan starts): the item's own month and yearly
+  // repeats, as before.
   const g = (typeof state.expenseGrowthRate === 'number') ? state.expenseGrowthRate : 0.06;
   const [ty, tm] = ym.split('-').map(Number);
   const out = [];
@@ -4586,32 +4757,26 @@ function readAccounts() {
   return result;
 }
 
-function readRates() {
-  document.querySelectorAll('#rateEditor input[data-rate-key]').forEach(input => {
+function readRatesPanel(c) {
+  if (!c) return;
+  c.querySelectorAll('input[data-rate-key]').forEach(input => {
     const key = input.dataset.rateKey;
     const val = (Number(input.value) || 0) / 100;
-    if (key === 'cash')        state.cashRate = val;
-    else if (key === 'salary') state.salaryGrowthRate = val;
+    if (key === 'cash') state.cashRate = val;
     else if (key === 'expense') state.expenseGrowthRate = val;
     else if (key.startsWith('inv:')) {
       const idx = Number(key.split(':')[1]);
       if (state.investments[idx]) state.investments[idx].rate = val;
     }
   });
-  // Read bump month selectors (calendar-anchored growth)
-  document.querySelectorAll('#rateEditor select[data-bump-key]').forEach(sel => {
-    const key = sel.dataset.bumpKey;
-    const val = Number(sel.value) || 4;
-    if (key === 'p1')  state.p1BumpMonth = val;
-    else if (key === 'p2')  state.p2BumpMonth = val;
-    else if (key === 'exp') state.expenseBumpMonth = val;
+  c.querySelectorAll('select[data-bump-key]').forEach(sel => {
+    if (sel.dataset.bumpKey === 'exp') state.expenseBumpMonth = Number(sel.value) || 4;
   });
-  const cgTog = document.querySelector('#rateEditor .toggle[data-grow-contrib]');
+  const cgTog = c.querySelector('.toggle[data-grow-contrib]');
   if (cgTog) state.growContributions = cgTog.classList.contains('on');
 }
+function readRates() { readRatesPanel(document.getElementById('rateEditor')); }
 
-// ── Retirement wizard step (v14) ──────────────────────────────────────────
-// Strategy option definitions, shared by wizard + settings + dashboard.
 const RET_STRATEGY_OPTS = [
   { value:'hold',     label:'Hold — keep compounding (estate)' },
   { value:'withdraw', label:'Full withdrawal → spending pool' },
@@ -4811,34 +4976,28 @@ function _updateRetTimelineHint() {
   hint.innerHTML = `<strong>${escapeHtml(p1n)}:</strong> ${yrsTo} years to retirement, then a ${drawdown}-year drawdown to age ${life}.`;
 }
 
-function buildRateEditor() {
-  const c = document.getElementById('rateEditor');
+// ONE Rates panel (step 8): drawn by renderRatesPanel and saved by readRatesPanel, both in the
+// setup wizard (#rateEditor) and on Rates & Assumptions (#settingsRateRows, which adds the
+// in-app number pad setting). They used to be two separate copies.
+function renderRatesPanel(c, opts) {
+  if (!c) return;
   c.innerHTML = '';
+  // Month selector row (used for the expense increase month).
+  const _reMoOpts = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'].map((m,i) => `<option value="${i+1}">${m}</option>`).join('');
+  const _addBumpRow = (label, key, curVal, color) => {
+    const row = document.createElement('div');
+    row.className = 'rate-row';
+    row.innerHTML = `<div><div class="rate-name"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${color};margin-right:6px;"></span>${label}</div><div class="rate-note">when the yearly increase lands (applies from the month after)</div></div><div class="rate-input-wrap"><select data-bump-key="${key}" style="padding:4px 8px;">${_reMoOpts}</select></div>`;
+    row.querySelector('select').value = String(curVal || 4);
+    c.appendChild(row);
+  };
   // Section: Growth Assumptions
   const growthHeader = document.createElement('div');
   growthHeader.style.cssText = 'font-family:\'Fraunces\',serif;font-style:italic;font-size:14px;color:var(--gold-bright);margin:4px 0 8px;';
   growthHeader.textContent = 'Growth assumptions';
   c.appendChild(growthHeader);
 
-  const salaryRow = document.createElement('div');
-  salaryRow.className = 'rate-row';
-  salaryRow.innerHTML = `<div><div class="rate-name"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#7fb069;margin-right:6px;"></span>Salary growth <span style="font-size:11px;color:var(--ink-muted);font-style:italic;">— compounds annually on income</span></div><div class="rate-note">applied to base salary &amp; recurring bonuses</div></div><div class="rate-input-wrap"><input type="number" step="0.25" min="0" max="50" value="${((state.salaryGrowthRate ?? 0.08) * 100).toFixed(2)}" data-rate-key="salary" /><span>% p.a.</span></div>`;
-  c.appendChild(salaryRow);
-
-  // Bump month selectors (shared helper for buildRateEditor)
-  const _reMoOpts = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
-    .map((m,i) => `<option value="${i+1}">${m}</option>`).join('');
-  const _addBumpRow = (label, key, curVal, color) => {
-    const row = document.createElement('div');
-    row.className = 'rate-row';
-    row.innerHTML = `<div><div class="rate-name"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${color};margin-right:6px;"></span>${label}</div><div class="rate-note">when annual increment lands (rate applies from month after)</div></div><div class="rate-input-wrap"><select data-bump-key="${key}" style="padding:4px 8px;">${_reMoOpts}</select></div>`;
-    row.querySelector('select').value = String(curVal || 4);
-    c.appendChild(row);
-  };
-  _addBumpRow(`${(state.p1Name || 'Person 1')} appraisal month`, 'p1', state.p1BumpMonth ?? 4, '#7fb069');
-  if (state.mode === 'partner') {
-    _addBumpRow(`${(state.p2Name || 'Person 2')} appraisal month`, 'p2', state.p2BumpMonth ?? 4, '#7fb069');
-  }
+  { const note = document.createElement('div'); note.className = 'rate-row'; note.innerHTML = '<div><div class="rate-name">Salary growth, appraisal months and raises</div><div class="rate-note">These live in one place: Edit balances → Income → Raises (the Income step during setup).</div></div>'; c.appendChild(note); }
 
   const expRow = document.createElement('div');
   expRow.className = 'rate-row';
@@ -4855,10 +5014,41 @@ function buildRateEditor() {
   // Grow contributions toggle
   const cgWrap = document.createElement('div');
   cgWrap.style.cssText = 'margin-top:8px;';
-  cgWrap.innerHTML = `<div class="toggle ${state.growContributions !== false ? 'on' : ''}" data-grow-contrib><div class="toggle-info"><div class="name">Grow investment contributions with salary</div><div class="desc">Your monthly SIPs, RDs, etc. scale up at the same rate as your salary.</div></div><div class="switch"></div></div>`;
+  cgWrap.innerHTML = `<div class="toggle ${state.growContributions !== false ? 'on' : ''}" data-grow-contrib><div class="toggle-info"><div class="name">Grow investment contributions with salary</div><div class="desc">Your SIPs, RDs, etc. rise with your pay: by the same raise, from the month it shows in your salary (household pay, weighted by each salary). Off: they stay flat.</div></div><div class="switch"></div></div>`;
   cgWrap.querySelector('.switch').addEventListener('click', () => cgWrap.querySelector('.toggle').classList.toggle('on'));
   c.appendChild(cgWrap);
 
+  if (opts && opts.withNumpad) {
+  // ---- Numpad toggle (custom in-app numeric keyboard) ----
+  const npPref = (typeof window._getNumpadPref === 'function') ? window._getNumpadPref() : 'auto';
+  // Three states: 'auto' (default; on for mobile, off for desktop), 'on' (always), 'off' (never)
+  const npStateLabel = { auto: 'auto-detect', on: 'always on', off: 'always off' };
+  const npWrap = document.createElement('div');
+  npWrap.style.cssText = 'margin-top:8px;';
+  npWrap.innerHTML = `<div class="toggle" data-numpad-toggle><div class="toggle-info"><div class="name">In-app numeric keyboard</div><div class="desc">Custom keypad with math operators (+ − × ÷). <span id="numpadStateLabel" style="font-style:italic;color:var(--gold-bright);">Currently: ${npStateLabel[npPref]}</span> — tap to cycle through auto / always on / always off.</div></div><div class="switch"></div></div>`;
+  // Reflect current state visually (show 'on' for both 'on' and 'auto-on-mobile')
+  const reflectState = () => {
+    const pref = window._getNumpadPref();
+    const tog = npWrap.querySelector('.toggle');
+    if (pref === 'on') tog.classList.add('on');
+    else if (pref === 'off') tog.classList.remove('on');
+    else {
+      // auto: visually reflect what the auto-detect would do
+      const wouldShow = (matchMedia && matchMedia('(pointer: coarse)').matches) || window.innerWidth < 700;
+      tog.classList.toggle('on', wouldShow);
+    }
+    const label = npWrap.querySelector('#numpadStateLabel');
+    if (label) label.textContent = 'Currently: ' + npStateLabel[pref];
+  };
+  reflectState();
+  npWrap.querySelector('.switch').addEventListener('click', () => {
+    const cur = window._getNumpadPref();
+    const next = cur === 'auto' ? 'on' : (cur === 'on' ? 'off' : 'auto');
+    window._setNumpadPref(next === 'auto' ? null : next);
+    reflectState();
+  });
+  c.appendChild(npWrap);
+  }
   // Investment rates section
   const invHeader = document.createElement('div');
   invHeader.style.cssText = 'font-family:\'Fraunces\',serif;font-style:italic;font-size:14px;color:var(--gold-bright);margin:18px 0 8px;';
@@ -4880,6 +5070,8 @@ function buildRateEditor() {
     c.appendChild(row);
   });
 }
+
+function buildRateEditor() { renderRatesPanel(document.getElementById('rateEditor'), {}); }
 
 function buildReview() {
   const panel = document.getElementById('reviewPanel');
@@ -5023,11 +5215,11 @@ function initWizard() {
   const _pstEl = document.getElementById('plannedSavingsTransfer');
   if (_pstEl) _pstEl.value = state.plannedSavingsTransfer || '';
 
-  document.getElementById('incomeOneOffs').innerHTML = '';
+  { const _c = document.getElementById('incomeOneOffs'); if (_c) _c.innerHTML = ''; }   // editor replaced by the one Planned one-offs list
   (state.incomeOneOffs||[]).forEach(d => addOneOffRow('incomeOneOffs', d));
   document.getElementById('incomeOverrideList').innerHTML = '';
   (state.incomeOverrides||[]).forEach(d => addIncomeOverrideRow(d));
-  document.getElementById('expenseOneOffs').innerHTML = '';
+  { const _c = document.getElementById('expenseOneOffs'); if (_c) _c.innerHTML = ''; }   // editor replaced by the one Planned one-offs list
   // Edit-inputs shows PROJECTED one-offs only: future-dated or recurring. Past/current one-time
   // expenses live on the Journal page. Legacy past one-offs remain in state (counted) but are not
   // shown/edited here; saveStep(3) re-attaches them so they're never dropped on save.
@@ -5070,9 +5262,9 @@ function initWizard() {
         updateIncomeLabels();
       }
     });
-    document.getElementById('addIncomeOneOff').addEventListener('click', () => addOneOffRow('incomeOneOffs'));
+    { const _b = document.getElementById('addIncomeOneOff'); if (_b) _b.addEventListener('click', () => addOneOffRow('incomeOneOffs')); }
     document.getElementById('addIncomeOverride').addEventListener('click', () => addIncomeOverrideRow());
-    document.getElementById('addExpenseOneOff').addEventListener('click', () => addOneOffRow('expenseOneOffs'));
+    { const _b = document.getElementById('addExpenseOneOff'); if (_b) _b.addEventListener('click', () => addOneOffRow('expenseOneOffs')); }
     const _addCatBtn = document.getElementById('addExpenseCat');
     if (_addCatBtn) _addCatBtn.addEventListener('click', addExpenseCategory);
     document.getElementById('addEmi').addEventListener('click', () => addEmiRow());
@@ -5270,6 +5462,33 @@ function activeScenariosForRender() {
   return (state.scenarios || []).filter(s => ids.includes(s.id));
 }
 
+// ---- One state per scenario (v2026.12.01.04): Off / Trying it out / In my plan ----------
+// "In my plan" = committed. "Trying it out" = the preview list: shown on every page, and the
+// background for Decisions questions. "Off" = neither. The old separate 'enabled' switch is kept
+// in step with this (enabled = not off) so nothing that still reads it can disagree.
+function scState(sc) {
+  if (!sc) return 'off';
+  if (sc.committed) return 'plan';
+  return (state._previewMode && (state._previewScenarioIds || []).includes(sc.id)) ? 'trying' : 'off';
+}
+function setScenarioState(id, st) {
+  const sc = (state.scenarios || []).find(x => x.id === id);
+  if (!sc || scState(sc) === st) return;
+  if (sc.committed && st !== 'plan') { if (uncommitScenario(id) === false) return; }
+  const ids = (state._previewScenarioIds || []).filter(x => x !== id);
+  if (st === 'plan') {
+    if (commitScenarioToBase(id) === false) return;
+    setPreviewMode(ids);
+  } else if (st === 'trying') {
+    setPreviewMode(ids.concat([id]));
+  } else {
+    setPreviewMode(ids);
+  }
+  scheduleSave();
+  if (typeof renderScenarios === 'function') renderScenarios();
+  if (typeof renderDecisions === 'function') renderDecisions();
+}
+
 function setPreviewMode(scenarioIds) {
   // scenarioIds: an array. If empty, exits preview.
   if (!scenarioIds || scenarioIds.length === 0) {
@@ -5279,6 +5498,7 @@ function setPreviewMode(scenarioIds) {
     state._previewMode = true;
     state._previewScenarioIds = scenarioIds.slice();
   }
+  (state.scenarios || []).forEach(sc => { if (!sc.committed) sc.enabled = (state._previewScenarioIds || []).includes(sc.id); });
   updatePreviewBanner();
   // Re-render everything so the preview takes effect
   renderAll();
@@ -5532,6 +5752,12 @@ function runProjection(overrides={}) {
     expGrowthMul[i] = Math.pow(1 + expenseGrowth, hikesForMonth(meta, expBumpMonth));
     salaryMul[i]    = p1SalaryMul[i];
   }
+  // Contribution growth (step 8): with "Grow investment contributions with salary" on, SIPs rise
+  // with HOUSEHOLD pay: each person's raise path weighted by their base salary. They used to grow
+  // at the expense rate from the expense increase month, which the toggle's label never said.
+  const _w1 = Math.max(0, Number(state.p1Salary) || 0), _w2 = state.mode === 'partner' ? Math.max(0, Number(state.p2Salary) || 0) : 0;
+  const contribGrowthAt = (iso) => (_w1 + _w2) > 0 ? (_w1 * p1Growth(iso) + _w2 * p2Growth(iso)) / (_w1 + _w2) : p1Growth(iso);
+  const contribGrowthMul = months.map(m => contribGrowthAt(m.iso));
 
   // ---- BREAKDOWN SERIES (what the budget grid renders, also summed into totals) ----
 
@@ -5742,7 +5968,19 @@ function runProjection(overrides={}) {
 
   // One-off expense series
   const oneOffExpSeries = new Array(n).fill(0);
-  (state.expenseOneOffs || []).forEach(o => expandOneOff(o, oneOffExpSeries, expenseGrowth, expMul));
+  // Planned expense one-offs, expanded once each: every OCCURRENCE (item + month + amount) is
+  // published as plannedExpenseOcc, the single source for the Journal's planned-item list
+  // (step 4; it used to re-derive yearly repeats itself and ignored monthly / end month).
+  const plannedExpenseOcc = [];
+  (state.expenseOneOffs || []).forEach(o => {
+    const one = new Array(n).fill(0);
+    expandOneOff(o, one, expenseGrowth, expMul);
+    for (let i = 0; i < n; i++) {
+      if (!one[i]) continue;
+      oneOffExpSeries[i] += one[i];
+      plannedExpenseOcc.push({ id: o.id, note: o.note || 'Planned expense', month: months[i].iso, amount: one[i] });
+    }
+  });
 
   // EMI series (no growth). Uses the shared _emiActiveWindow so the close date overrides the
   // term and the close month is the last PAID month (inclusive).
@@ -5810,12 +6048,36 @@ function runProjection(overrides={}) {
     reviseCtx.invs[k] = {
       id: inv.id, name: inv.name,
       active: tl.map(t => !!t.active),
-      growAt: growContrib ? expGrowthAt : null,
-      base: tl.map((t, i) => (t.amount || 0) * (growContrib ? expGrowthMul[i] : 1))
+      growAt: growContrib ? contribGrowthAt : null,
+      base: tl.map((t, i) => (t.amount || 0) * (growContrib ? contribGrowthMul[i] : 1))
     };
   });
 
   const scEffects = computeScenarioEffects(scenarioList, months, n, salaryGrowth, expenseGrowth, baseIncomeSeries, baseExpenseSeries, reviseCtx);
+
+  // Planned income from scenarios IN YOUR PLAN (a custom scenario's income items) are planned
+  // income occurrences too (step 4): listed in the Journal's picker, and a logged entry linked
+  // to one replaces it, exactly as for your own planned income.
+  (scEffects.breakdowns || []).forEach(b => {
+    const sc = (state.scenarios || []).find(x => x.id === b.scenarioId);
+    if (!sc || !sc.committed) return;
+    (b.rows || []).forEach(r => {
+      if (!r.incomeEvent) return;
+      const slug = String(r.label).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      r.values.forEach((v, i) => { if (v) plannedIncomeOcc.push({ id: 'scn:' + sc.id + ':' + slug, note: (sc.name || 'Scenario') + ' · ' + r.label, month: months[i].iso, amount: v, source: 'scenario', _row: r }); });
+    });
+  });
+  (state._txDerivedOneOffs || []).forEach(o => {
+    const L = o && o._linked;
+    if (!L || !L.id || String(L.id).indexOf('scn:') !== 0) return;
+    const occ = plannedIncomeOcc.find(x => x.id === L.id && x.month === L.month && x.source === 'scenario');
+    if (!occ || occ.consumed) return;
+    const j = months.findIndex(m => m.iso === occ.month);
+    if (j < 0) return;
+    scEffects.incomeDelta[j] -= occ.amount;
+    if (occ._row) occ._row.values[j] -= occ.amount;
+    occ.consumed = true;
+  });
 
   // ---- TOTALS (apply scenario overlays to base) ----
   const totalIncome = new Array(n);
@@ -5880,7 +6142,7 @@ function runProjection(overrides={}) {
   for (let i = 0; i < n; i++) {
     // Contribution multiplier: annual step-up only (expGrowthMul already encodes the annual
     // bracket — no additional monthly rate is applied to contributions here).
-    const baseContribMul = growContrib ? expGrowthMul[i] : 1;
+    const baseContribMul = growContrib ? contribGrowthMul[i] : 1;
     const contribMul = baseContribMul * scEffects.contribMul[i];
     let monthInvestContrib = 0;
     investments.forEach(inv => {
@@ -6029,7 +6291,7 @@ function runProjection(overrides={}) {
   const cumSurplus = []; let cs = 0;
   for (const s of surplus) { cs += s; cumSurplus.push(cs); }
 
-  return { months, labels:months.map(m=>m.label), isos:months.map(m=>m.iso), totalIncome, totalExpense, surplus, cumSurplus, emiMonthly, investments, bal, netWorth, contribSeries, contribPerMonth, accounts, accountBal, cashSeries, liabSeries, cashRate, salaryMul, expGrowthMul, p1Series, p2Series, oneOffIncSeries, expCategorySeries, oneOffExpSeries, cashContribSeries, growContrib, redemptionInflow, invTimeline, scAssetSeries, scLiabSeries, emiDebtSeries, emiDebtByLoan, plannedIncomeOcc, scenarioBreakdowns: scEffects.breakdowns, reviseBase: reviseCtx };
+  return { months, labels:months.map(m=>m.label), isos:months.map(m=>m.iso), totalIncome, totalExpense, surplus, cumSurplus, emiMonthly, investments, bal, netWorth, contribSeries, contribPerMonth, accounts, accountBal, cashSeries, liabSeries, cashRate, salaryMul, expGrowthMul, p1Series, p2Series, oneOffIncSeries, expCategorySeries, oneOffExpSeries, cashContribSeries, growContrib, redemptionInflow, invTimeline, scAssetSeries, scLiabSeries, emiDebtSeries, emiDebtByLoan, plannedIncomeOcc, plannedExpenseOcc, scenarioBreakdowns: scEffects.breakdowns, reviseBase: reviseCtx };
 }
 
 // ---- PATCH: Fix runProjection for correct increment logic, cash balance, and opening balances ----
@@ -6197,6 +6459,20 @@ function runProjection(overrides={}) {
     // For Feature 1 visual goals, the projection sheet uses CSS highlighting on the
     // current-month column instead, and result.totalExpense is left untouched.
     applyActualsOverlay(result);
+
+    // ONE Net Worth total (step 3): result.netWorth now returns the corrected series every page
+    // shows (sharedNetWorthSeries). The raw sum above stays available as result._netWorthRaw. It
+    // is computed on first read only, so the many engine runs inside Decisions stay fast.
+    {
+      const raw = result.netWorth;
+      let corrected = null;
+      Object.defineProperty(result, '_netWorthRaw', { value: raw, enumerable: false });
+      Object.defineProperty(result, 'netWorth', {
+        enumerable: true, configurable: true,
+        get() { if (!corrected) corrected = sharedNetWorthSeries(result); return corrected; },
+        set(v) { corrected = v; }
+      });
+    }
 
     return result;
   };
@@ -6490,14 +6766,11 @@ function _budgetPlanFor(month) {
     const p = runProjection({ horizonEnd: end, scenarios: [] });
     const i = p.isos.indexOf(month);
     if (i < 0) return null;
-    const { fold } = planFoldFor(p, i, i + 1);
-    const f = key => (fold[key] ? fold[key][0] : 0) || 0;
-    const base = (p.reviseBase && p.reviseBase.categoryBase) || {};
-    const sch = e => emiScheduleFor(e, p.months);
+    const P = monthPlan(p, i);   // the same planned figures the Projection sheet and month-end close use
     return {
-      cat: key => Math.max(0, (base[key] ? base[key][i] : 0) + f('category:' + key)),
-      emiActive: e => { const s = sch(e); return !!(s && i >= s.startIdx && i <= s.endIdx); },
-      emi: e => { const s = sch(e); return Math.max(0, (s && i >= s.startIdx && i <= s.endIdx ? s.amounts[i] : 0) + (e.id ? f('emi:' + e.id) : 0)); }
+      cat: key => P.cat[key] || 0,
+      emiActive: e => !!P.active[e.id],
+      emi: e => P.emi[e.id] || 0
     };
   } catch (e) { return null; }
 }
@@ -6512,35 +6785,16 @@ function renderBudgetActuals() {
   if (!body) return;
 
   // Aggregate actuals from transactions for the selected month
-  const monthPrefix = month + '-'; // e.g. '2026-04-' will match dates like '2026-04-15'
+  const monthPrefix = month + '-'; // still used below to list a row's entries
+  // Actuals: the shared monthActuals (settlements kept apart from EMIs, as on Projection).
+  const _ma = monthActuals(month);
   const actualsByCat = {};
-  getExpenseCats().forEach(c => { actualsByCat[c.key] = 0; });
-  // Per-EMI actuals: keyed by emi.id
+  getExpenseCats().forEach(c => { actualsByCat[c.key] = _ma.cat[c.key] || 0; });
   const emiActuals = {};
-  (state.emis || []).forEach(e => { if (e.id) emiActuals[e.id] = 0; });
-  // Adjustment-as-Misc actuals tracked separately so we can list them when the row is opened.
-  // (These are CC adjustments tagged isHiddenSpending — they pollute Misc and the user
-  // should be able to drill in to see why Misc is higher than expected.)
-  let adjMiscActual = 0;
-  let oneTimeActual = 0;           // journal one-time expenses this month
-  const oneTimeItems = [];         // for the expandable detail
-  (state.transactions || []).forEach(tx => {
-    if (!tx.date || !tx.date.startsWith(monthPrefix)) return;
-    if (tx.type === 'expense' && tx.category === 'emi' && tx.emiId) {
-      // EMI payment — routed to its own per-EMI tube, not to discretionary categories.
-      if (emiActuals.hasOwnProperty(tx.emiId)) emiActuals[tx.emiId] += Number(tx.amount) || 0;
-    } else if (tx.type === 'expense' && tx.category === 'oneTime') {
-      // One-time expenses — their own tube (budget always 0, so any spend reads as "over").
-      oneTimeActual += Number(tx.amount) || 0;
-      oneTimeItems.push({ note: (tx.note || '').trim() || 'One-time expense', amount: Number(tx.amount) || 0, date: tx.date });
-    } else if (tx.type === 'expense' && actualsByCat.hasOwnProperty(tx.category)) {
-      actualsByCat[tx.category] += Number(tx.amount) || 0;
-    } else if (tx.type === 'adjustment' && tx.isHiddenSpending && actualsByCat.hasOwnProperty('exMisc')) {
-      // CC adjustments tagged as forgot-to-log spending land in Misc for that month
-      actualsByCat.exMisc += Number(tx.amount) || 0;
-      adjMiscActual += Number(tx.amount) || 0;
-    }
-  });
+  (state.emis || []).forEach(e => { if (e.id) emiActuals[e.id] = _ma.emi[e.id] || 0; });
+  let adjMiscActual = _ma.hidden;
+  let oneTimeActual = _ma.oneTime;
+  const oneTimeItems = _ma.oneTimeItems;
 
   // Planned amounts come from the engine, the same source as Projection, Dashboard and Net Worth
   // (v2026.11.11.10): category budgets with the yearly step-up and any committed Change my plan
@@ -6653,6 +6907,13 @@ function renderBudgetActuals() {
         html += renderBudgetRow((e.name || 'EMI') + endText, '#c08c5a', actual, sched, false, 'emi:' + (e.id || ''));
       });
       // Totals row
+      // Loan settlements: their own line (a payoff is not an instalment), as on Projection.
+      (state.emis || []).forEach(e => {
+        const st = _ma.settle[e.id] || 0;
+        if (!st) return;
+        totalEmiActual += st;
+        html += renderBudgetRow('Loan settlement · ' + (e.name || 'EMI'), '#c08c5a', st, 0, false, 'emi:' + (e.id || ''));
+      });
       if (activeEmis.length > 1) {
         html += renderBudgetRow('All EMIs · total', '#c08c5a', totalEmiActual, totalEmiScheduled, true, 'all-emi');
       }
@@ -7644,31 +7905,12 @@ function sharedCurrentMonthClose(p) {
     }
   });
 
-  // ---- overspend per line, which is all the engine's planned figure is missing
-  let overspend = 0;
-  (typeof getExpenseCats === 'function' ? getExpenseCats() : []).forEach(c => {
-    overspend += Math.max(0, (actualByCat[c.key] || 0) - (Number(state[c.key]) || 0));
-  });
-  (state.emis || []).forEach(e => {
-    if (typeof _emiActiveIn === 'function' && !_emiActiveIn(e, ym)) return;
-    overspend += Math.max(0, (actualByEmi[e.id] || 0) - (Number(e.amount) || 0));
-  });
-  if (typeof oneTimeActualsInMonth === 'function') {
-    // One-time expenses are ONE POT, compared in total rather than item by item. A one-time
-    // budget is a capacity: spending on something that was not individually planned still
-    // consumes that capacity and does not enlarge it. Treating each plan separately and
-    // adding unplanned spending on top inflated the month's expected outflow — a Rs 1.14L
-    // budget with Rs 73K spent, part of it untagged, was reporting more than Rs 1.14L of
-    // expected spend. The month only gets worse once the TOTAL exceeds the plan.
-    const ot = oneTimeActualsInMonth(ym);
-    const otPlan = ot.planned.reduce((a, x) => a + x.amount, 0);
-    const otActual = ot.planned.reduce((a, x) => a + (ot.byPlan[x.id] || 0), 0)
-                   + ot.loose.reduce((a, x) => a + x.amount, 0);
-    overspend += Math.max(0, otActual - otPlan);
-  }
-
+  // ---- spending counted this month: ONE definition (currentMonthExpense), shared with the
+  // Projection sheet and the Budget page. It compared actuals with the typed budget before, without
+  // the yearly step-up, EMI step-ups or plan changes the engine's own figures use.
+  const _cm = currentMonthExpense(p, ym);
   const plannedExpense = (p.totalExpense && p.totalExpense[i]) || 0;
-  const countedExpense = plannedExpense + overspend;
+  const countedExpense = _cm ? _cm.counted : plannedExpense;
 
   // Logged redemptions count as income for the month, matching the Inflows row.
   let redeemLogged = 0;
@@ -7757,6 +7999,19 @@ function sharedNetWorthSeries(p) {
    so the reconciliation view never needs its own copy of the sign rules. A regression guard
    asserts the two agree for every transaction type — a second implementation of these rules
    would drift, and this codebase has already produced six such duplicates. */
+// A loan settlement: a one-off payoff, not an instalment. New ones carry settlement:true (logged
+// by Close / settle early). Older ones are recognised as an EMI payment in that loan's close month
+// of more than twice its instalment, like the Rs 7,09,200 that used to inflate October's EMI row.
+function _isSettlementTx(tx) {
+  if (!tx || tx.type !== 'expense' || tx.category !== 'emi' || !tx.emiId) return false;
+  if (tx.settlement === true) return true;
+  if (tx.settlement === false) return false;
+  const e = (state.emis || []).find(x => x && x.id === tx.emiId);
+  if (!e) return false;
+  const close = (e.events || []).find(ev => ev && ev.type === 'close');
+  return !!(close && tx.date && tx.date.slice(0, 7) === close.month && (Number(tx.amount) || 0) > 2 * (Number(e.amount) || 0));
+}
+
 function accountDeltaFor(tx, accId, accType) {
   if (!tx) return 0;
   const amt = Number(tx.amount) || 0;
@@ -7794,13 +8049,14 @@ function accountDeltaFor(tx, accId, accType) {
      4 investmentsAgree    each investment on the Net Worth page vs the engine, current month
      5 decisionUsesChain   Decisions' cash cover vs projectSavingsChain + liquid investments
      6 accountDeltas       every Journal entry: what it did to each balance vs the account view
+     7 budgetVsSheet       this month: Budget page lines and Projection total = the shared definition
    ========================================================================== */
 function ledgerConsistencyCheck() {
   const out = [];
   const add = (name, what, mismatches) => out.push({ name, what, mismatches: mismatches.length, details: mismatches.slice(0, 8) });
   const near = (a, b, tol) => Math.abs((a || 0) - (b || 0)) <= (tol == null ? 1 : tol);
   const r0 = v => Math.round(v || 0);
-  const saved = { bs: state.budgetStart, be: state.budgetEnd, vd: state.valuationDate };
+  const saved = { bs: state.budgetStart, be: state.budgetEnd, vd: state.valuationDate, bm: (typeof _budgetActualsMonth !== 'undefined' ? _budgetActualsMonth : null) };
   const now = _nowYMkey();
   try {
     const p = runProjection({ scenarios: activeScenariosForRender() });
@@ -7875,9 +8131,53 @@ function ledgerConsistencyCheck() {
       } else mm.push('applyTransactionDelta not available');
       add('accountDeltas', 'each Journal entry moves an account exactly as that account\'s list shows it', mm);
     }
+    // 7. this month: Budget page lines and the Projection sheet's total = currentMonthExpense
+    {
+      const mm = [];
+      const pb = runProjection({ scenarios: [] });
+      const cm = currentMonthExpense(pb, now);
+      if (cm) {
+        _budgetActualsMonth = now; renderBudgetActuals();
+        // Budget rows show amounts abbreviated (₹42.4K, ₹1.20 L); read them as numbers and allow
+        // the rounding of the last shown digit.
+        const parseShown = t => {
+          const m = t.match(/(-?)₹\s*([\d,.]+)\s*(K|L|Cr)?/); if (!m) return null;
+          const v = Number(m[2].replace(/,/g, '')), u = m[3], dec = (m[2].split('.')[1] || '').length;
+          const mul = u === 'K' ? 1e3 : u === 'L' ? 1e5 : u === 'Cr' ? 1e7 : 1;
+          return { v: (m[1] ? -1 : 1) * v * mul, tol: u ? 0.5 * mul / Math.pow(10, dec) + 1 : 1 };
+        };
+        const rowVals = (filter) => {
+          const r = document.querySelector(`#budgetActualsBody .budget-row[data-filter="${filter}"]`);
+          if (!r) return null;
+          return (r.textContent.match(/-?₹\s*[\d,.]+\s*(?:K|L|Cr)?/g) || []).map(parseShown).filter(Boolean);
+        };
+        const shows = (vals, n) => vals.some(x => Math.abs(x.v - n) <= x.tol);
+        getExpenseCats().forEach(c => {
+          const l = cm.lines.cat[c.key]; if (!l || (!l.planned && !l.actual)) return;
+          const vals = rowVals('cat:' + c.key);
+          if (!vals) { mm.push(`${c.label}: on the plan (${r0(l.planned)} planned, ${r0(l.actual)} spent) but missing from Budget`); return; }
+          if (!shows(vals, l.actual) || !shows(vals, l.planned)) mm.push(`${c.label}: Budget shows ${vals.map(x => r0(x.v)).join(' / ')}, shared ${r0(l.actual)} spent of ${r0(l.planned)}`);
+        });
+        (state.emis || []).forEach(e => {
+          const l = cm.lines.emi[e.id]; if (!l || (!l.planned && !l.actual)) return;
+          const vals = rowVals('emi:' + e.id);
+          if (!vals) { mm.push(`${e.name}: running this month but missing from Budget`); return; }
+          if (!shows(vals, l.actual) || !shows(vals, l.planned)) mm.push(`${e.name} (EMI): Budget shows ${vals.map(x => r0(x.v)).join(' / ')}, shared ${r0(l.actual)} paid of ${r0(l.planned)}`);
+        });
+        state.budgetStart = now; state.budgetEnd = shiftMonth(now, 2); setPreviewMode(state._previewScenarioIds || []);
+        renderBudget();
+        const th = [...document.querySelectorAll('#budgetGrid tbody th')].find(x => /^Total Expenses$/.test(x.textContent.trim()));
+        const sheetTot = th ? Number(th.parentElement.querySelectorAll('td')[0].textContent.replace(/\u2212/g, '-').replace(/[^0-9-]/g, '')) : null;
+        const pv = runProjection({ scenarios: activeScenariosForRender() });
+        const cmv = currentMonthExpense(pv, now);
+        if (sheetTot == null) mm.push('Total Expenses row not found on the Projection sheet');
+        else if (!near(sheetTot, cmv.counted, 1)) mm.push(`Projection Total Expenses this month ${sheetTot} vs shared ${r0(cmv.counted)}`);
+      }
+      add('budgetVsSheet', 'this month: every Budget line and the Projection total = one shared definition', mm);
+    }
   } finally {
     state.budgetStart = saved.bs; state.budgetEnd = saved.be; state.valuationDate = saved.vd;
-    try { renderBudget(); renderNetWorth(); } catch (e) {}
+    try { if (saved.bm) _budgetActualsMonth = saved.bm; renderBudget(); renderNetWorth(); renderBudgetActuals(); } catch (e) {}
   }
   const bad = out.filter(c => c.mismatches > 0);
   const report = { version: APP_VERSION, checkedAt: new Date().toISOString(), allMatching: bad.length === 0, checks: out };
@@ -7954,6 +8254,55 @@ function _acctLedgerRows(acc) {
   });
   return { all, total, current, opening };
 }
+// ---- Projection rows: click to act (v2026.12.01.04) ----------------------------------------
+// Attributes on a sheet row say what clicking it opens; one delegated handler on the sheet acts.
+function _pjAttrs(r) {
+  if (!r) return '';
+  if (r.inst) return ` class="pj-click" data-pj-kind="${r.inst.kind}" data-pj-id="${escapeHtml(r.inst.id || '')}" data-pj-name="${escapeHtml(r.inst.name || '')}" title="Actions for this ${r.inst.kind === 'emi' ? 'loan' : 'investment'}"`;
+  if (r.cat) return ` class="pj-click" data-pj-cat="${escapeHtml(r.cat)}" title="See this month's entries"`;
+  if (r.scId) return ` class="pj-click" data-pj-sc="${escapeHtml(r.scId)}" title="Open this scenario"`;
+  return '';
+}
+function _gotoSection(target) {
+  const el = [...document.querySelectorAll(`.nav-item[data-target="${target}"], .bn-item[data-target="${target}"], .drawer-item[data-target="${target}"]`)].find(x => x.offsetParent !== null)
+          || document.querySelector(`.nav-item[data-target="${target}"]`);
+  if (el) el.click();
+}
+function _wireProjectionClicks() {
+  const grid = document.getElementById('budgetGrid');
+  if (!grid || grid.dataset.pjWired) return;
+  grid.dataset.pjWired = '1';
+  grid.addEventListener('click', (e) => {
+    const tr = e.target.closest('tr.pj-click');
+    if (!tr || e.target.closest('a,button,input,select')) return;
+    const td = e.target.closest('td');
+    const col = td && td.dataset.col != null ? Number(td.dataset.col) : null;
+    const isos = window._pjIsos || [];
+    const ym = (col != null && isos[col]) ? isos[col] : (isos.indexOf(_nowYMkey()) >= 0 ? _nowYMkey() : isos[0]);
+    if (tr.dataset.pjLedger) { openAccountLedger(tr.dataset.pjLedger); return; }
+    if (tr.dataset.pjSc) { if (typeof openScenarioEditor === 'function') openScenarioEditor(tr.dataset.pjSc); return; }
+    if (tr.dataset.pjKind) {
+      const kind = tr.dataset.pjKind, id = tr.dataset.pjId, name = tr.dataset.pjName;
+      const list = kind === 'emi' ? (state.emis || []) : (state.investments || []);
+      let idx = list.findIndex(x => x && x.id === id && (!name || x.name === name));
+      if (idx < 0) idx = list.findIndex(x => x && x.id === id);
+      if (idx >= 0) openInstrumentActionsMenu(tr.querySelector('th') || tr, kind, idx);
+      return;
+    }
+    if (tr.dataset.pjCat) {
+      // Journal, on that month, with the category's entries opened (the Budget row's own detail).
+      _gotoSection('today');
+      window._budgetActualsMonth = ym;
+      try { _budgetActualsMonth = ym; } catch (err) {}
+      if (typeof renderBudgetActuals === 'function') renderBudgetActuals();
+      setTimeout(() => {
+        const row = document.querySelector(`#budgetActualsBody .budget-row[data-filter="cat:${tr.dataset.pjCat}"]`);
+        if (row) { row.click(); row.scrollIntoView({ block: 'center' }); }
+      }, 60);
+    }
+  });
+}
+
 function openAccountLedger(accId, keepView) {
   const acc = (state.accounts || []).find(a => a.id === accId);
   if (!acc) return;
@@ -8438,6 +8787,8 @@ function renderBudget() {
   const sliceTo = endIdx >= 0 ? endIdx + 1 : p.isos.length;
   const labels = p.labels.slice(sliceFrom, sliceTo);
   const isos = p.isos.slice(sliceFrom, sliceTo);
+  window._pjIsos = isos;
+  setTimeout(_wireProjectionClicks, 0);
   const months = p.months.slice(sliceFrom, sliceTo);
 
   // ---- Past/Current month actuals overlay ----
@@ -8462,10 +8813,12 @@ function renderBudget() {
   const emiActualByMonth = {};
   const investActualByMonth = {};
   const expActualMisc = {}; // adjustments tagged isHiddenSpending
+  const _settleSum = ym => Object.values(settleByMonth[ym] || {}).reduce((a, v) => a + v, 0);
   // Journal one-time expenses (reserved category 'oneTime'). Kept SEPARATE from category actuals
   // so they never fold into a normal category or the past-month "sum of all categories" — this is
   // what guarantees they're counted exactly once (in the One-time row + the overlay total).
   const oneTimeActualByMonth = {};   // ym -> [{ note, amount }]
+  const settleByMonth = {};          // ym -> { emiId: amount }  loan settlements, shown on their own line
   const oneTimeActualTotal = {};     // ym -> sum
   (state.transactions || []).forEach(tx => {
     if (!tx.date) return;
@@ -8473,7 +8826,10 @@ function renderBudget() {
     if (ym > _nowYM) return; // ignore future-dated entries for overlay purposes
     const amt = Number(tx.amount) || 0;
     if (tx.type === 'expense') {
-      if (tx.category === 'emi' && tx.emiId) {
+      if (tx.category === 'emi' && tx.emiId && _isSettlementTx(tx)) {
+        if (!settleByMonth[ym]) settleByMonth[ym] = {};
+        settleByMonth[ym][tx.emiId] = (settleByMonth[ym][tx.emiId] || 0) + amt;
+      } else if (tx.category === 'emi' && tx.emiId) {
         if (!emiActualByMonth[ym]) emiActualByMonth[ym] = {};
         emiActualByMonth[ym][tx.emiId] = (emiActualByMonth[ym][tx.emiId] || 0) + amt;
       } else if (tx.category === 'oneTime') {
@@ -8879,54 +9235,17 @@ function renderBudget() {
     });
     if (_isPast(i)) {
       // Past: actuals only (categories from journal + EMI actuals + scheduled EMIs without journal)
-      _overlayTotalExpense[i] = monthExpActual + monthEmiActual + monthEmiScheduled;
+      _overlayTotalExpense[i] = monthExpActual + monthEmiActual + monthEmiScheduled + _settleSum(ym);
       _overlayEmiTotal[i] = monthEmiActual + monthEmiScheduled;
     } else if (_isCurrent(i)) {
       // Current month: use the SAME "actual + max(0, budget − actual)" logic, summed across
       // categories AND EMIs. This makes the projection sheet's Total Expenses for the current
       // month match what the user sees in the Journals page (actuals) plus any remaining
       // budgeted-but-not-yet-spent amount. Surplus / residue / cash will all reflect this.
-      // Per category: budget might be replaced by larger actual (if over budget).
-      // v2026.12.01.01: the planned side now includes what scenarios do to the plan, using the
-      // same folds the rows use (planFoldFor), so the total can no longer disagree with the rows:
-      // a Change my plan revision of the category, or a committed scenario's own category.
-      const _abs = sliceFrom + i;
-      const _cf = planFoldFor(p, _abs, _abs + 1).fold;
-      const _f = k => ((_cf[k] || [])[0]) || 0;
-      let totalCatNumeric = 0;
-      getExpenseCats().forEach(c => {
-        const budget = ((p.expCategorySeries[c.key] || [])[_abs] || 0) + _f('category:' + c.key);
-        const actual = (expActualByMonth[ym] && expActualByMonth[ym][c.key]) || 0;
-        totalCatNumeric += actual + Math.max(0, budget - actual);
-      });
-      // Per EMI: same model. Planned amount from the shared schedule (step-ups, pauses, a close)
-      // plus any revision of that EMI; it used e.amount, which ignored step-ups.
-      let totalEmiNumeric = 0;
-      (state.emis || []).forEach(e => {
-        const sch = emiScheduleFor(e, p.months);
-        if (!sch || _abs < sch.startIdx || _abs > sch.endIdx) return;
-        const planned = Math.max(0, (sch.amounts[_abs] || 0) + (e.id ? _f('emi:' + e.id) : 0));
-        const actual = (emiActualByMonth[ym] && emiActualByMonth[ym][e.id]) || 0;
-        totalEmiNumeric += actual + Math.max(0, planned - actual);
-      });
-      // Scenario costs that are not shown inside one of the rows above and are not in the
-      // one-time pot: a previewed scenario's one-off or recurring cost, a previewed purchase's
-      // down payment and EMI, a retirement expense cut. They were drawn as rows but left out of
-      // this total, so a Rs 2,50,000 previewed purchase this month did not lower Net Surplus.
-      // Counted in full, as planned spending still to come. A committed scenario's one-offs are
-      // in the one-time pot (plannedOneOffsInMonth) and are counted there, not again here.
-      let scenExtra = 0;
-      (p.scenarioBreakdowns || []).forEach(b => {
-        const sc = (state.scenarios || []).find(x => x.id === b.scenarioId);
-        (b.rows || []).forEach(r => {
-          if (r.kind !== 'expense' && r.kind !== 'expenseReduction') return;
-          if (_foldKeyForRow(sc, r)) return;
-          if (sc && sc.committed && r.lump) return;
-          scenExtra += (r.values || [])[_abs] || 0;
-        });
-      });
-      _overlayTotalExpense[i] = totalCatNumeric + totalEmiNumeric + scenExtra;
-      _overlayEmiTotal[i] = totalEmiNumeric;
+      // One definition, shared with the month-end close and the Budget page (currentMonthExpense).
+      const _cm = currentMonthExpense(p, ym);
+      _overlayTotalExpense[i] = _cm ? _cm.counted : 0;
+      _overlayEmiTotal[i] = _cm ? _cm.emiCounted : 0;
     }
     // One-off expenses are neither a category nor an EMI, so the journal-actuals overlay above
     // never included them — they silently dropped out of past/current Total Expenses (this was
@@ -8955,11 +9274,8 @@ function renderBudget() {
       // no worse for it. Unplanned spending therefore ADDS on top; it has no budget to consume.
       // One pot, compared in total — see the note in sharedCurrentMonthClose. Unplanned
       // one-time spending consumes the one-time budget rather than adding on top of it.
-      const _ot = oneTimeActualsInMonth(ym);
-      const _otPlan = _ot.planned.reduce((a, x) => a + x.amount, 0);
-      const _otActual = _ot.planned.reduce((a, x) => a + (_ot.byPlan[x.id] || 0), 0)
-                      + _ot.loose.reduce((a, x) => a + x.amount, 0);
-      _overlayTotalExpense[i] += Math.max(_otActual, _otPlan);
+      // The current month's one-time pot is already inside currentMonthExpense (the shared
+      // definition set above), so it is not added again here (step 3).
     } else {
       _overlayTotalExpense[i] += _otActual;
     }
@@ -9056,7 +9372,7 @@ function renderBudget() {
       const slice = r.values.slice(sliceFrom, sliceTo);
       const labelled = `${escapeHtml(sb.scenarioName)} · ${escapeHtml(r.label)}`;
       // A committed scenario is the plan, so its rows are drawn like any other row.
-      const item = { label: labelled, values: slice, scenario: !(_sc && _sc.committed) };
+      const item = { label: labelled, values: slice, scenario: !(_sc && _sc.committed), scId: sb.scenarioId };
       if (r.kind === 'contribution') {
         // Contribution revisions move money to investments, not out of the household: showing
         // them as an expense row would not reconcile with the expense total.
@@ -9072,8 +9388,8 @@ function renderBudget() {
   // Italic marks a what-if. A committed scenario's rows are the plan (item.scenario === false),
   // so they are drawn like any other row; before v2026.12.01.04 they were italic regardless.
   const scRowHtml = r => r.scenario === false
-    ? `<tr><th>${r.label}</th>${cells(r.values)}</tr>`
-    : `<tr style="font-style:italic;color:var(--ink-dim);"><th>${r.label}</th>${cells(r.values)}</tr>`;
+    ? `<tr${_pjAttrs(r)}><th>${r.label}</th>${cells(r.values)}</tr>`
+    : `<tr${_pjAttrs(r)} style="font-style:italic;color:var(--ink-dim);"><th>${r.label}</th>${cells(r.values)}</tr>`;
 
   // Helper: YYYY-MM → previous YYYY-MM. Used in multiple places to compute "start of month X"
   // as "end of month X-1" via the existing reverse-walk helpers.
@@ -9326,7 +9642,7 @@ function renderBudget() {
     `<tr class="section-head"><th colspan="${colspan}">Inflows</th></tr>` +
     incomeRows.map(r => {
       const cellHtml = r.overlay ? cellsOverlay(r.overlay) : cells(r.values);
-      return `<tr><th>${revMark(r)}${escapeHtml(r.label)}</th>${cellHtml}</tr>`;
+      return `<tr${_pjAttrs(r)}><th>${revMark(r)}${escapeHtml(r.label)}</th>${cellHtml}</tr>`;
     }).join('') +
     scenarioIncomeRows.map(scRowHtml).join('') +
     `<tr class="subtotal"><th>Total Income</th>${cells(totalIncome)}</tr>`;
@@ -9340,6 +9656,13 @@ function renderBudget() {
   // window", not "is it closed": it needs no lifecycle flag to stay in sync, and it keeps a
   // loan visible in the months it was actually paid. Viewing Aug-Dec still shows a loan
   // closed in October; moving the window to November drops it.
+  // Loan settlements: one line per loan, actual amounts, outside the EMI row (a one-off payoff
+  // is not an instalment). Counted in Total Expenses through _settleSum above.
+  const settlementRows = [];
+  (state.emis || []).forEach(e => {
+    const vals = isos.map(ym => (settleByMonth[ym] && settleByMonth[ym][e.id]) || 0);
+    if (vals.some(v => v)) settlementRows.push({ label: 'Loan settlement · ' + (e.name || 'EMI'), values: vals, inst: { kind: 'emi', id: e.id } });
+  });
   let _hiddenEmis = 0;
   (state.emis || []).forEach(e => {
     const row = new Array(n).fill(0);
@@ -9360,7 +9683,7 @@ function renderBudget() {
       _hiddenEmis++;
       if (!_showInactiveInstruments) return;
     }
-    expenseRows.push({ label: e.name + ' (EMI)', overlay: ov, revNote: revNote('emi:' + e.id) });
+    expenseRows.push({ label: e.name + ' (EMI)', overlay: ov, revNote: revNote('emi:' + e.id), inst: { kind: 'emi', id: e.id } });
   });
   if (_hiddenEmis > 0) {
     expenseRows.push({ label: '__inactiveNote__', inactiveCount: _hiddenEmis, kind: 'emi' });
@@ -9374,7 +9697,7 @@ function renderBudget() {
     if (!(state[c.key] > 0) && !(_rf && _rf.some(v => v)) && !_hasLogged) return;
     const slice = (p.expCategorySeries[c.key] || []).slice(sliceFrom, sliceTo).map((v, i) => v + (_rf ? (_rf[i] || 0) : 0));
     const ov = overlayCategoryRow(c.key, slice);
-    expenseRows.push({ label: c.label, overlay: ov, revNote: revNote('category:' + c.key) });
+    expenseRows.push({ label: c.label, overlay: ov, revNote: revNote('category:' + c.key), cat: c.key });
   });
   // One-off expenses — engine has aggregated series; for breakdown we still want labelled rows.
   // Walk the originals and re-expand each one (mirroring engine math) so each row is labelled separately.
@@ -9494,8 +9817,9 @@ function renderBudget() {
       } else {
         cellHtml = r.overlay ? cellsOverlay(r.overlay) : cells(r.values);
       }
-      return `<tr><th>${revMark(r)}${escapeHtml(r.label)}</th>${cellHtml}</tr>`;
+      return `<tr${_pjAttrs(r)}><th>${revMark(r)}${escapeHtml(r.label)}</th>${cellHtml}</tr>`;
     }).join('') +
+    settlementRows.map(r => `<tr${_pjAttrs(r)}><th>${escapeHtml(r.label)}</th>${cells(r.values)}</tr>`).join('') +
     scenarioExpenseRows.map(scRowHtml).join('') +
     `<tr class="subtotal"><th>Total Expenses</th>${cells(totalExpense)}</tr>`;
 
@@ -9515,7 +9839,7 @@ function renderBudget() {
     }
     if (!inv.monthlyContribution && !hasActuals) return;
     const ov = overlayInvestmentContribRow(inv.id, slice);
-    contribRows.push({ label: inv.name, overlay: ov, revNote: revNote('invest:' + k) });
+    contribRows.push({ label: inv.name, overlay: ov, revNote: revNote('invest:' + k), inst: { kind: 'investment', id: inv.id, name: inv.name } });
   });
   // Re-derive cash contribution row from overlaid surplus + overlaid investment contribs.
   // For a past month: cashContrib = overlaidSurplus - sum(overlaid investment contribs for that month)
@@ -9647,7 +9971,7 @@ function renderBudget() {
   document.getElementById('budgetSavings').innerHTML =
     `<tr class="section-head"><th colspan="${colspan}">Surplus &amp; Allocation</th></tr>` +
     `<tr class="surplus-row"><th>Net Surplus</th>${cells(surplus)}</tr>` +
-    scheduledInvRows.map(r => `<tr><th>${revMark(r)}${escapeHtml(r.label)}</th>${cellsOverlay(r.overlay)}</tr>`).join('') +
+    scheduledInvRows.map(r => `<tr${_pjAttrs(r)}><th>${revMark(r)}${escapeHtml(r.label)}</th>${cellsOverlay(r.overlay)}</tr>`).join('') +
     (otherOneTimeRow.numeric.some(v => v > 0)
       ? `<tr><th>Other one-time investments <span style="color:var(--ink-muted);font-size:11px;font-style:italic;">— FD, ETF, etc.</span></th>${cellsOverlay(otherOneTimeRow)}</tr>`
       : '') +
@@ -9762,7 +10086,7 @@ function renderBudget() {
 
   document.getElementById('budgetCashBalance').innerHTML =
     `<tr class="section-head"><th colspan="${colspan}">Cash at end of month <span style="color:var(--ink-muted);font-size:11px;font-style:italic;">— savings + salary account</span>${_futureNote}</th></tr>` +
-    `<tr class="subtotal"><th><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-right:8px;"></span>Cash (end of month)</th>${cells(cashBalanceVals)}</tr>`;
+    `<tr class="subtotal pj-click" data-pj-ledger="savings" title="See every movement"><th><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-right:8px;"></span>Cash (end of month)</th>${cells(cashBalanceVals)}</tr>`;
 
   // Clear the now-unused transfers section (legacy from prior design).
   const transfersAnchor = document.getElementById('budgetTransfers');
@@ -10239,7 +10563,7 @@ function renderNetWorth() {
     total:    { title: 'Net worth · ' + valDate, parts: _nwTotalParts, total: nwAtDate,
                 note: 'Everything owned, less everything owed, at the chosen month.' },
     liquid:   { title: 'Liquidity · ' + valDate, parts: _nwLiquidParts, total: lqAtDate,
-                note: 'Money reachable within days: cash plus anything marked liquid on the Instruments list. Property and locked instruments are excluded by design.' },
+                note: 'Money reachable within days: cash plus anything marked liquid in Edit balances. Property and locked instruments are excluded by design.' },
     illiquid: { title: 'Non-liquid assets · ' + valDate, parts: _nwIlliquidParts, total: nonLiquidAtDate,
                 note: 'Instruments NOT marked liquid. Real, but not available at short notice.' },
     debts:    { title: 'Debts · ' + valDate, parts: _nwDebtParts, total: debtsAtDate,
@@ -11443,10 +11767,10 @@ function _dropFromPreview(id) {
 }
 function commitScenarioToBase(scId) {
   const sc = (state.scenarios || []).find(s => s.id === scId);
-  if (!sc || sc.committed) return;
+  if (!sc || sc.committed) return false;
   const name = sc.name || sc.type;
   if (!confirm('Add "' + name + '" to your base plan?\n\nIt will apply on every page from its own dates: Projection, Dashboard, Net Worth, Decisions, Budget and Journal. ' +
-               'Recurring costs get their own category you can log against; a purchase loan becomes an EMI.\n\nIt stays in this list marked "In base plan", and you can remove it from the base at any time.')) return;
+               'Recurring costs get their own category you can log against; a purchase loan becomes an EMI.\n\nYou can take it out of your plan at any time.')) return false;
   sc.committed = true;
   sc.committedAt = new Date().toISOString();
   _syncCommittedArtifacts(sc);
@@ -11456,8 +11780,8 @@ function commitScenarioToBase(scId) {
 }
 function uncommitScenario(scId) {
   const sc = (state.scenarios || []).find(s => s.id === scId);
-  if (!sc || !sc.committed) return;
-  if (!confirm('Remove "' + (sc.name || sc.type) + '" from your base plan?\n\nIt goes back to being a what-if in this list. Anything already logged in the Journal stays.')) return;
+  if (!sc || !sc.committed) return false;
+  if (!confirm('Take "' + (sc.name || sc.type) + '" out of your plan?\n\nIt goes back to being a what-if. Anything already logged in the Journal stays.')) return false;
   sc.committed = false;
   delete sc.committedAt;
   _removeCommittedArtifacts(sc);
@@ -11539,7 +11863,7 @@ function _dcInvestInstrument(p) {
 }
 function _dcInvestProbe(p, A, startIso, amount, backdrop) {
   const endIso = shiftMonth(startIso, DC_INVEST_WINDOW - 1);
-  const scen = (backdrop || _dcBackdrop()).slice();
+  const scen = (backdrop || _dcBackdrop(p.linkScenarioId)).slice();
   if (amount != null) scen.push({ id:'__dcinv__', type:'revise', name:'SIP being tested', enabled:true,
     params:{ changes:[{ target:'invest', id:p.instrumentId, from:startIso, newAmount:amount }] } });
   const proj = runProjection({ horizonEnd: endIso, scenarios: scen });
@@ -11706,10 +12030,11 @@ const DC_LABEL = {
   liquidity:'Emergency cover'
 };
 
-function _dcBackdrop() {
-  // Committed scenarios are already in the base plan (the engine applies them); only what-ifs
-  // that are switched on are assumptions here.
-  return (state.scenarios || []).filter(s => s.enabled !== false && !s.committed);
+let _dcExcludeIds = null;   // temporary exclusions while measuring what each scenario costs
+function _dcBackdrop(excludeId) {
+  // Background for every question: the scenarios you are TRYING OUT (committed ones are already
+  // in the base plan, applied by the engine), minus the question's own scenario.
+  return (state.scenarios || []).filter(s => scState(s) === 'trying' && s.id !== excludeId && !(_dcExcludeIds && _dcExcludeIds.has(s.id)));
 }
 
 function _dcDown(p) {
@@ -11757,6 +12082,82 @@ function _dcOneOffSeries(proj) {
    already uses: cash plus any investment flagged liquid. Using cash alone would hold
    decisions to a stricter bar than the rest of the app reports, so the same purchase
    could look affordable on the Dashboard and blocked here. */
+// ---- One definition of a month's actuals and plan (v2026.12.01.04, step 3) --------------------
+// Used by the Budget page, the Projection sheet's current month and the shared month-end close,
+// which each used to add these up their own way (with different budgets for the same month).
+function monthActuals(ym) {
+  const out = { cat: {}, emi: {}, settle: {}, hidden: 0, oneTime: 0, oneTimeItems: [], invest: {} };
+  (state.transactions || []).forEach(tx => {
+    if (!tx || !tx.date || tx.date.slice(0, 7) !== ym) return;
+    const amt = Number(tx.amount) || 0;
+    if (tx.type === 'expense') {
+      if (tx.category === 'emi' && tx.emiId) {
+        if (_isSettlementTx(tx)) out.settle[tx.emiId] = (out.settle[tx.emiId] || 0) + amt;
+        else out.emi[tx.emiId] = (out.emi[tx.emiId] || 0) + amt;
+      } else if (tx.category === 'oneTime') {
+        out.oneTime += amt;
+        out.oneTimeItems.push({ note: (tx.note || '').trim() || 'One-time expense', amount: amt, date: tx.date });
+      } else if (tx.category) out.cat[tx.category] = (out.cat[tx.category] || 0) + amt;
+    } else if (tx.type === 'adjustment' && tx.isHiddenSpending) {
+      out.cat.exMisc = (out.cat.exMisc || 0) + amt; out.hidden += amt;
+    } else if (tx.type === 'investment_contrib') {
+      out.invest[tx.investmentId] = (out.invest[tx.investmentId] || 0) + amt;
+    }
+  });
+  return out;
+}
+// Planned amount per line for month index i of projection p: the budget with the yearly step-up
+// plus any revision or committed scenario cost folded into it, and each EMI's scheduled amount.
+function monthPlan(p, i) {
+  const fold = planFoldFor(p, i, i + 1).fold;
+  const f = k => ((fold[k] || [])[0]) || 0;
+  const base = (p.reviseBase && p.reviseBase.categoryBase) || {};
+  const cat = {}, emi = {}, active = {};
+  getExpenseCats().forEach(c => { cat[c.key] = Math.max(0, ((base[c.key] || [])[i] || 0) + f('category:' + c.key)); });
+  (state.emis || []).forEach(e => {
+    const sch = emiScheduleFor(e, p.months);
+    const on = !!(sch && i >= sch.startIdx && i <= sch.endIdx);
+    active[e.id] = on;
+    emi[e.id] = on ? Math.max(0, (sch.amounts[i] || 0) + (e.id ? f('emi:' + e.id) : 0)) : 0;
+  });
+  return { cat, emi, active };
+}
+// What a month's spending is COUNTED as so far: each line's actual, or its planned amount if
+// that is still larger (planned spending not yet made is still coming); the one-time pot the
+// same way in total; settlements; and scenario costs not shown inside a row or in the pot.
+function currentMonthExpense(p, ym) {
+  const i = p.isos.indexOf(ym);
+  if (i < 0) return null;
+  const A = monthActuals(ym), P = monthPlan(p, i);
+  const lines = { cat: {}, emi: {} };
+  let counted = 0, emiCounted = 0;
+  getExpenseCats().forEach(c => { const pl = P.cat[c.key] || 0, ac = A.cat[c.key] || 0; lines.cat[c.key] = { planned: pl, actual: ac }; counted += Math.max(pl, ac); });
+  (state.emis || []).forEach(e => {
+    const pl = P.emi[e.id] || 0, ac = A.emi[e.id] || 0;
+    if (!P.active[e.id] && !ac) return;
+    lines.emi[e.id] = { planned: pl, actual: ac }; emiCounted += Math.max(pl, ac);
+  });
+  counted += emiCounted;
+  const ot = oneTimeActualsInMonth(ym);
+  const otPlan = ot.planned.reduce((a, x) => a + x.amount, 0);
+  const otActual = ot.planned.reduce((a, x) => a + (ot.byPlan[x.id] || 0), 0) + ot.loose.reduce((a, x) => a + x.amount, 0);
+  counted += Math.max(otPlan, otActual);
+  const settle = Object.values(A.settle).reduce((a, v) => a + v, 0);
+  counted += settle;
+  let extra = 0;
+  (p.scenarioBreakdowns || []).forEach(b => {
+    const sc = (state.scenarios || []).find(x => x.id === b.scenarioId);
+    (b.rows || []).forEach(r => {
+      if (r.kind !== 'expense' && r.kind !== 'expenseReduction') return;
+      if (_foldKeyForRow(sc, r)) return;
+      if (sc && sc.committed && r.lump) return;
+      extra += (r.values || [])[i] || 0;
+    });
+  });
+  counted += extra;
+  return { i, counted, emiCounted, lines, oneTime: { planned: otPlan, actual: otActual }, settle, extra, actuals: A, plan: P };
+}
+
 // THE "money left over" for every decision (car, house, SIP): that month's surplus with one-off
 // lumps added back, minus ALL SIP contributions. Before v2026.11.23.02 the purchase tests left
 // SIPs out, although their own explanation said "after investments".
@@ -11833,12 +12234,21 @@ function _dcScenAt(proj, i, excludeId) {
    so the UI can name which month binds and by how much. */
 function evaluateDecisionAt(dec, appetiteKey, monthIso) {
   const A = DECISION_APPETITES[appetiteKey] || DECISION_APPETITES.comfortable;
+  _dcSyncFromScenario(dec);
   const p = Object.assign({}, dec.params, { month: monthIso });
   const emi = _dcEmi(p), down = _dcDown(p);
-
-  const withD = runProjection({
-    scenarios: _dcBackdrop().concat([{ id:'__dc__', type:'house', enabled:true, name:dec.name||'Decision', params:p }])
-  });
+  // The question tests its own scenario: leave that scenario out of the background, including
+  // when it is in the plan (and the real EMI committing it created), so it is never counted twice.
+  const own = dec.scenarioId || null;
+  const _emisKeep = state.emis;
+  if (own) state.emis = (state.emis || []).filter(e => !(e && e.fromScenario === own));
+  let withD;
+  try {
+    withD = runProjection({
+      scenarios: _dcBackdrop(own).concat([{ id:'__dc__', type:'house', enabled:true, name:dec.name||'Decision', params:p }]),
+      excludeScenarioIds: own ? [own] : []
+    });
+  } finally { state.emis = _emisKeep; }
 
   const idx = withD.isos.indexOf(monthIso);
   if (idx < 0) return null;
@@ -12239,15 +12649,13 @@ function _dcMeasureScenarios() {
   setTimeout(() => {
     const app = d.appetite || 'comfortable';
     const from = d.params.month;
-    const saved = (state.scenarios || []).map(s => s.enabled !== false);
-    const on = (state.scenarios || []).filter(s => s.enabled !== false);
+    const on = _dcBackdrop(d.scenarioId);
     const baseline = findEarliestFeasible(d, app, from);
     const baseIso = baseline.found ? baseline.iso : null;
 
     const rows = on.map(sc => {
-      sc.enabled = false;
-      const r = findEarliestFeasible(d, app, from);
-      sc.enabled = true;
+      _dcExcludeIds = new Set([sc.id]);
+      let r; try { r = findEarliestFeasible(d, app, from); } finally { _dcExcludeIds = null; }
       const iso = r.found ? r.iso : null;
       let delta = '—';
       if (baseIso && iso) {
@@ -12256,8 +12664,6 @@ function _dcMeasureScenarios() {
       } else if (!baseIso && iso) { delta = 'this is what blocks it entirely'; }
       return { name: sc.name || sc.type, without: iso, delta };
     });
-    (state.scenarios || []).forEach((s,i) => { s.enabled = saved[i]; });
-
     host.innerHTML = `<div style="border:1px solid var(--line);border-radius:8px;padding:11px 12px;">
       <div style="font-size:12px;font-weight:600;margin-bottom:3px;">Cost of each assumption, for “${escapeHtml(d.name || 'this decision')}”</div>
       <div style="font-size:11px;color:var(--ink-muted);margin-bottom:9px;">With everything on, the earliest that works is <strong>${baseIso ? baseIso : 'nothing in range'}</strong>.</div>
@@ -12363,6 +12769,57 @@ function _dcTestBlock(k, w, A, at) {
       ${body}
     </div>
   </details>`;
+}
+
+// ---- Questions linked to scenarios (v2026.12.01.04) -----------------------------------------
+// A purchase question reads its inputs from its scenario, so there is one copy of them.
+const _DC_PURCHASE_FIELDS = ['month','purchaseKind','cost','downMode','downPct','downAmount','loanYears','loanRate'];
+function _scLinkedQuestion(sc) { return (state.decisions || []).find(d => d.scenarioId === sc.id || (d.params && d.params.linkScenarioId === sc.id)) || null; }
+function _scInvestChange(sc) { return sc && sc.type === 'revise' ? ((sc.params || {}).changes || []).find(c => c && c.target === 'invest') : null; }
+function _scAskable(sc) { return !!sc && (sc.type === 'house' || !!_scInvestChange(sc)); }
+function _dcSyncFromScenario(d) {
+  if (!d || !d.scenarioId) return;
+  const sc = (state.scenarios || []).find(x => x.id === d.scenarioId);
+  if (!sc || sc.type !== 'house') return;
+  _DC_PURCHASE_FIELDS.forEach(k => { if (sc.params && sc.params[k] !== undefined) d.params[k] = sc.params[k]; });
+}
+function _dcSyncToScenario(d) {
+  if (!d || !d.scenarioId) return;
+  const sc = (state.scenarios || []).find(x => x.id === d.scenarioId);
+  if (!sc || sc.type !== 'house') return;
+  sc.params = sc.params || {};
+  _DC_PURCHASE_FIELDS.forEach(k => { if (d.params[k] !== undefined) sc.params[k] = d.params[k]; });
+  if (d.name) sc.name = d.name;
+}
+// Another purchase scenario in the same month and of the same kind, with different numbers.
+function _scDuplicateNote(sc) {
+  if (!sc || sc.type !== 'house') return '';
+  const p = sc.params || {};
+  const twin = (state.scenarios || []).find(o => o !== sc && o.type === 'house' && o.params && o.params.month === p.month && (o.params.purchaseKind || 'house') === (p.purchaseKind || 'house'));
+  if (!twin) return '';
+  const q = twin.params;
+  const same = Math.round(_dcDown(p)) === Math.round(_dcDown(q)) && Number(p.cost) === Number(q.cost) && Number(p.loanYears) === Number(q.loanYears) && Number(p.loanRate) === Number(q.loanRate);
+  return `<div style="font-size:11px;color:var(--gold-bright);margin-top:8px;line-height:1.5;">Possible duplicate of “${escapeHtml(twin.name || 'another scenario')}” (same month${same ? ', same numbers' : `, but ${_dcM(_dcDown(p))} vs ${_dcM(_dcDown(q))} down`}).</div>`;
+}
+function _askAboutScenario(scId) {
+  const sc = (state.scenarios || []).find(x => x.id === scId);
+  if (!sc) return;
+  let d = _scLinkedQuestion(sc);
+  if (!d) {
+    if (!Array.isArray(state.decisions)) state.decisions = [];
+    if (sc.type === 'house') {
+      d = { id: 'dc_' + Math.random().toString(36).slice(2, 9), name: sc.name || 'Purchase', appetite: 'comfortable', scenarioId: sc.id, params: {} };
+      _DC_PURCHASE_FIELDS.forEach(k => { if (sc.params && sc.params[k] !== undefined) d.params[k] = sc.params[k]; });
+    } else {
+      const ch = _scInvestChange(sc);
+      d = { id: 'dc_' + Math.random().toString(36).slice(2, 9), name: sc.name || 'SIP', appetite: 'comfortable', params: { purchaseKind: 'invest', instrumentId: ch.id, month: ch.from, customAmount: Number(ch.newAmount) || 0, linkScenarioId: sc.id } };
+    }
+    state.decisions.push(d);
+    scheduleSave();
+  }
+  _dcSelected = d.id;
+  if (typeof renderDecisions === 'function') renderDecisions();
+  setTimeout(() => { const el = document.getElementById('dcDetail'); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, 50);
 }
 
 function _dcBuildDetail(d) {
@@ -12505,8 +12962,10 @@ function initDecisionsUI() {
     if (!Array.isArray(state.decisions)) return;
     const i = state.decisions.findIndex(x => x.id === _dcDraft.id);
     if (i >= 0) state.decisions[i] = _dcDraft; else { state.decisions.push(_dcDraft); _dcSelected = _dcDraft.id; }
+    _dcSyncToScenario(_dcDraft);
     scheduleSave();
     closeScModal('dcEditModal');
+    if (typeof renderScenarios === 'function') renderScenarios();
     _dcDraft = null; _dcEditingId = null;
     renderDecisions();
   });
@@ -12541,18 +13000,20 @@ function renderScenarios() {
             <div class="rc-title" style="margin-bottom:2px;">${escapeHtml(sc.name||tmpl.label)}${inBase?' <span style="font-size:10px;padding:2px 7px;border-radius:10px;background:var(--accent);color:var(--bg);letter-spacing:0.04em;vertical-align:middle;">In base plan</span>':''}${inPreview?' <span style="font-size:10px;color:var(--gold);font-style:italic;letter-spacing:0.05em;">· in preview</span>':''}</div>
             <div class="rc-desc" style="font-size:11px;">${escapeHtml(summary)}</div>
           </div>
-          ${inBase ? '' : `<div class="toggle ${enabled?'on':''}" data-sc-enable="${sc.id}" style="flex-shrink:0;width:auto;padding:0;border:none;background:transparent;"><div class="switch" style="margin:0;"></div></div>`}
         </div>
+        <div class="sc-state" role="group" style="display:flex;margin-top:10px;border:1px solid var(--line);border-radius:8px;overflow:hidden;">
+          ${[['off','Off'],['trying','Trying it out'],['plan','In my plan']].map(([k,l]) => `<button type="button" data-sc-state="${k}" data-sc-id="${sc.id}" style="flex:1;font-size:11px;padding:6px 4px;border:none;cursor:pointer;background:${scState(sc)===k ? (k==='plan' ? 'var(--accent)' : k==='trying' ? 'var(--gold)' : 'var(--bg-elevated)') : 'transparent'};color:${scState(sc)===k && k!=='off' ? 'var(--bg)' : 'var(--ink)'};font-weight:${scState(sc)===k?600:400};">${l}</button>`).join('')}
+        </div>
+        ${_scDuplicateNote(sc)}
         <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap;">
-          ${inBase
-            ? `<button class="btn ghost" data-sc-uncommit="${sc.id}" style="font-size:11px;padding:5px 10px;">Remove from base</button>`
-            : `<button class="btn" data-sc-preview="${sc.id}" style="font-size:11px;padding:5px 10px;${inPreview?'background:var(--gold);color:var(--bg);':''}" ${enabled?'':'disabled'}>${inPreview?'In preview ✓':'Preview across app'}</button>
-          <button class="btn ghost" data-sc-commit="${sc.id}" style="font-size:11px;padding:5px 10px;">Commit to base</button>`}
+          ${_scAskable(sc) ? `<button class="btn" data-sc-ask="${sc.id}" style="font-size:11px;padding:5px 10px;">${_scLinkedQuestion(sc) ? 'See the answer' : 'Ask: can I afford it?'}</button>` : ''}
           <button class="btn ghost" data-sc-edit="${sc.id}" style="font-size:11px;padding:5px 10px;">Edit</button>
           <button class="btn ghost" data-sc-del="${sc.id}" style="font-size:11px;padding:5px 10px;color:var(--red);">Delete</button>
         </div>
       </div>`;
     }).join('');
+    listEl.querySelectorAll('[data-sc-state]').forEach(b => b.addEventListener('click', () => setScenarioState(b.dataset.scId, b.dataset.scState)));
+    listEl.querySelectorAll('[data-sc-ask]').forEach(b => b.addEventListener('click', () => _askAboutScenario(b.dataset.scAsk)));
     // Wire enable toggles, edit, delete, preview, commit
     listEl.querySelectorAll('[data-sc-enable]').forEach(tog => {
       tog.addEventListener('click', () => {
@@ -12577,9 +13038,11 @@ function renderScenarios() {
         const id = btn.dataset.scDel;
         const sc = state.scenarios.find(s => s.id === id);
         if (!sc) return;
-        if (!confirm(sc.committed
-          ? 'Delete "' + (sc.name || sc.type) + '"?\n\nIt is part of your base plan, so this also removes it from every page. Anything already logged in the Journal stays.'
-          : 'Delete scenario "' + (sc.name || sc.type) + '"?')) return;
+        const linkedQ = (state.decisions || []).filter(d => d.scenarioId === sc.id || (d.params && d.params.linkScenarioId === sc.id));
+        if (!confirm((sc.committed
+          ? 'Delete "' + (sc.name || sc.type) + '"?\n\nIt is in your plan, so this also removes it from every page. Anything already logged in the Journal stays.'
+          : 'Delete scenario "' + (sc.name || sc.type) + '"?') + (linkedQ.length ? '\n\nIts question' + (linkedQ.length > 1 ? 's are' : ' is') + ' deleted too.' : ''))) return;
+        if (linkedQ.length) state.decisions = state.decisions.filter(d => !linkedQ.includes(d));
         const wasCommitted = !!sc.committed;
         if (wasCommitted) _removeCommittedArtifacts(sc);
         // Remove from preview set if present
@@ -12794,15 +13257,13 @@ function renderCharts() {
   // Kept for backward compatibility with renderAll().
 }
 
-function renderSettings() {
-  const wrap = document.getElementById('settingsRateRows');
+// Raises UI (step 6): salary growth rate, each person's appraisal month, raise-by-year rows.
+// Built once, for the Income step; the inputs keep their data-rate-key / data-bump-key /
+// data-raise-list attributes and are read by saveStep(2).
+function _renderIncomeRaises() {
+  const wrap = document.getElementById('incomeRaises');
+  if (!wrap) return;
   wrap.innerHTML = '';
-  // Section: Growth Assumptions
-  const growthHeader = document.createElement('div');
-  growthHeader.style.cssText = 'font-family:\'Fraunces\',serif;font-style:italic;font-size:14px;color:var(--gold-bright);margin:4px 0 8px;';
-  growthHeader.textContent = 'Growth assumptions';
-  wrap.appendChild(growthHeader);
-
   const salaryRow = document.createElement('div');
   salaryRow.className = 'rate-row';
   salaryRow.innerHTML = `<div><div class="rate-name"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#7fb069;margin-right:6px;"></span>Salary growth <span style="font-size:11px;color:var(--ink-muted);font-style:italic;">— compounds annually on income</span></div><div class="rate-note">applied to base salary &amp; recurring bonuses</div></div><div class="rate-input-wrap"><input type="number" step="0.25" min="0" max="50" value="${((state.salaryGrowthRate ?? 0.08) * 100).toFixed(2)}" data-rate-key="salary" /><span>% p.a.</span></div>`;
@@ -12862,76 +13323,68 @@ function renderSettings() {
   };
   buildRaiseBlock('p1');
   if (state.mode === 'partner') buildRaiseBlock('p2');
-
-  const expRow = document.createElement('div');
-  expRow.className = 'rate-row';
-  expRow.innerHTML = `<div><div class="rate-name"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#e06060;margin-right:6px;"></span>Expense growth <span style="font-size:11px;color:var(--ink-muted);font-style:italic;">— inflation</span></div><div class="rate-note">applied to monthly expenses &amp; recurring one-offs</div></div><div class="rate-input-wrap"><input type="number" step="0.25" min="0" max="50" value="${((state.expenseGrowthRate ?? 0.06) * 100).toFixed(2)}" data-rate-key="expense" /><span>% p.a.</span></div>`;
-  wrap.appendChild(expRow);
-
-  buildBumpRow('Expense bump month', 'exp', state.expenseBumpMonth ?? 4, '#e06060');
-
-  // Cash rate
-  const cashRow = document.createElement('div');
-  cashRow.className = 'rate-row';
-  cashRow.innerHTML = `<div><div class="rate-name"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);"></span>Cash accounts <span style="font-size:11px;color:var(--ink-muted);font-style:italic;">— Salary, Savings, etc.</span></div><div class="rate-note">applies to all asset accounts</div></div><div class="rate-input-wrap"><input type="number" step="0.25" min="0" max="50" value="${((state.cashRate||0.04)*100).toFixed(2)}" data-rate-key="cash" /><span>% p.a.</span></div>`;
-  wrap.appendChild(cashRow);
-
-  // Grow contributions toggle
-  const cgWrap = document.createElement('div');
-  cgWrap.style.cssText = 'margin-top:8px;';
-  cgWrap.innerHTML = `<div class="toggle ${state.growContributions !== false ? 'on' : ''}" data-grow-contrib><div class="toggle-info"><div class="name">Grow investment contributions with salary</div><div class="desc">Your monthly SIPs, RDs, etc. scale up at the same rate as your salary.</div></div><div class="switch"></div></div>`;
-  cgWrap.querySelector('.switch').addEventListener('click', () => cgWrap.querySelector('.toggle').classList.toggle('on'));
-  wrap.appendChild(cgWrap);
-
-  // ---- Numpad toggle (custom in-app numeric keyboard) ----
-  const npPref = (typeof window._getNumpadPref === 'function') ? window._getNumpadPref() : 'auto';
-  // Three states: 'auto' (default; on for mobile, off for desktop), 'on' (always), 'off' (never)
-  const npStateLabel = { auto: 'auto-detect', on: 'always on', off: 'always off' };
-  const npWrap = document.createElement('div');
-  npWrap.style.cssText = 'margin-top:8px;';
-  npWrap.innerHTML = `<div class="toggle" data-numpad-toggle><div class="toggle-info"><div class="name">In-app numeric keyboard</div><div class="desc">Custom keypad with math operators (+ − × ÷). <span id="numpadStateLabel" style="font-style:italic;color:var(--gold-bright);">Currently: ${npStateLabel[npPref]}</span> — tap to cycle through auto / always on / always off.</div></div><div class="switch"></div></div>`;
-  // Reflect current state visually (show 'on' for both 'on' and 'auto-on-mobile')
-  const reflectState = () => {
-    const pref = window._getNumpadPref();
-    const tog = npWrap.querySelector('.toggle');
-    if (pref === 'on') tog.classList.add('on');
-    else if (pref === 'off') tog.classList.remove('on');
-    else {
-      // auto: visually reflect what the auto-detect would do
-      const wouldShow = (matchMedia && matchMedia('(pointer: coarse)').matches) || window.innerWidth < 700;
-      tog.classList.toggle('on', wouldShow);
-    }
-    const label = npWrap.querySelector('#numpadStateLabel');
-    if (label) label.textContent = 'Currently: ' + npStateLabel[pref];
-  };
-  reflectState();
-  npWrap.querySelector('.switch').addEventListener('click', () => {
-    const cur = window._getNumpadPref();
-    const next = cur === 'auto' ? 'on' : (cur === 'on' ? 'off' : 'auto');
-    window._setNumpadPref(next === 'auto' ? null : next);
-    reflectState();
+}
+function _readIncomeRaises() {
+  const wrap = document.getElementById('incomeRaises');
+  if (!wrap) return;
+  const g = wrap.querySelector('input[data-rate-key="salary"]');
+  if (g && g.value !== '') state.salaryGrowthRate = Math.max(0, Number(g.value) || 0) / 100;
+  wrap.querySelectorAll('select[data-bump-key]').forEach(sel => {
+    const v = Number(sel.value) || 4;
+    if (sel.dataset.bumpKey === 'p1') state.p1BumpMonth = v;
+    else if (sel.dataset.bumpKey === 'p2') state.p2BumpMonth = v;
   });
-  wrap.appendChild(npWrap);
-
-  // Investment returns section
-  const invHeader = document.createElement('div');
-  invHeader.style.cssText = 'font-family:\'Fraunces\',serif;font-style:italic;font-size:14px;color:var(--gold-bright);margin:18px 0 8px;';
-  invHeader.textContent = 'Investment returns';
-  wrap.appendChild(invHeader);
-
-  if ((state.investments||[]).length === 0) {
-    const note = document.createElement('div');
-    note.style.cssText = 'color:var(--ink-muted);padding:14px;text-align:center;font-style:italic;font-family:\'Fraunces\',serif;font-size:12.5px;';
-    note.textContent = 'No investments to configure.';
-    wrap.appendChild(note);
-    return;
+  wrap.querySelectorAll('[data-raise-list]').forEach(list => {
+    const pk = list.dataset.raiseList;
+    const rows = [...list.querySelectorAll('[data-raise-row]')].map(r => {
+      const f = k => r.querySelector(`[data-raise-field="${k}"]`).value;
+      const from = f('from') === '' ? NaN : Number(f('from'));
+      const to = f('to') === '' ? from : Number(f('to'));
+      return { from, to, rate: f('rate') === '' ? NaN : Number(f('rate')) / 100, month: Number(f('month')) };
+    });
+    if (!state.raiseSchedule || typeof state.raiseSchedule !== 'object') state.raiseSchedule = {};
+    state.raiseSchedule[pk] = _normRaiseEntries(rows);
+  });
+}
+// Salary timeline (read-only): the plan's salary per person, last 6 months + next 18, and why.
+function _renderIncomeTimeline() {
+  const host = document.getElementById('incomeTimeline');
+  if (!host) return;
+  if (!stateHasData(state) || !(Number(state.p1Salary) || Number(state.p2Salary))) { host.innerHTML = '<div style="font-size:12px;color:var(--ink-muted);font-style:italic;">Shown once your plan is set up.</div>'; return; }
+  let p;
+  try { p = runProjection({ scenarios: [] }); } catch (e) { host.innerHTML = ''; return; }
+  const now = _nowYMkey();
+  const people = [['p1', state.p1Name || 'You']].concat(state.mode === 'partner' ? [['p2', state.p2Name || 'Partner']] : []);
+  const ov = { p1: new Set(), p2: new Set() }, logged = { p1: new Set(), p2: new Set() };
+  (state.incomeOverrides || []).forEach(o => { if (o && ov[o.person]) ov[o.person].add(o.month); });
+  (state._txDerivedOverrides || []).forEach(o => { if (o) logged[o.person === 'p2' ? 'p2' : 'p1'].add(o.month); });
+  const rows = [];
+  for (let k = -6; k <= 17; k++) {
+    const iso = shiftMonth(now, k), i = p.isos.indexOf(iso);
+    if (i < 0) continue;
+    rows.push({ iso, label: p.labels[i], cells: people.map(([pk]) => {
+      const series = pk === 'p2' ? p.p2Series : p.p1Series;
+      const v = series[i] || 0;
+      const prevIso = i > 0 ? p.isos[i - 1] : null;
+      const special = m => (logged[pk].has(m) && m <= now) || ov[pk].has(m);
+      let src = 'base';
+      if (logged[pk].has(iso) && iso <= now) src = 'logged';
+      else if (ov[pk].has(iso)) src = 'known month';
+      else if (i > 0 && prevIso && !special(prevIso) && v > (series[i - 1] || 0) + 0.5) src = 'raise';
+      return { v, src };
+    }) });
   }
-  state.investments.forEach((inv, i) => {
-    const row = document.createElement('div');
-    row.className = 'rate-row';
-    row.innerHTML = `<div><div class="rate-name"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${inv.color};"></span>${escapeHtml(inv.name)}</div><div class="rate-note">balance ${fmtMoney(inv.balance)} · ${inv.liquid?'liquid':'illiquid'}</div></div><div class="rate-input-wrap"><input type="number" step="0.25" min="0" max="50" value="${(inv.rate*100).toFixed(2)}" data-rate-key="inv:${i}" /><span>% p.a.</span></div>`;
-    wrap.appendChild(row);
-  });
+  const tag = s2 => `<span style="font-size:10.5px;padding:1px 6px;border-radius:9px;margin-left:6px;${s2 === 'raise' ? 'background:var(--accent);color:var(--bg);' : s2 === 'logged' ? 'background:var(--gold);color:var(--bg);' : s2 === 'known month' ? 'border:1px solid var(--gold);color:var(--gold-bright);' : 'color:var(--ink-muted);'}">${s2}</span>`;
+  host.innerHTML = `<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+    <thead><tr style="color:var(--ink-muted);font-size:11px;text-align:left;"><th style="padding:5px 8px 5px 0;">Month</th>${people.map(([, n]) => `<th style="padding:5px 8px;">${escapeHtml(n)}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(r => `<tr style="border-top:1px solid var(--line);${r.iso === now ? 'background:var(--accent-soft);' : ''}"><td style="padding:6px 8px 6px 0;white-space:nowrap;">${r.label}${r.iso === now ? ' · now' : ''}</td>${r.cells.map(c => `<td style="padding:6px 8px;white-space:nowrap;">${fmtMoney(c.v)}${tag(c.src)}</td>`).join('')}</tr>`).join('')}</tbody>
+  </table></div>`;
+}
+
+function renderSettings() {
+  const wrap = document.getElementById('settingsRateRows');
+  if (!wrap) return;
+  renderRatesPanel(wrap, { withNumpad: true });
   if (typeof renderRetirementSettings === 'function') renderRetirementSettings();
 }
 
@@ -13111,7 +13564,7 @@ function wireDashboard() {
     'budget':        renderBudget,
     'networth':      renderNetWorth,
     'scenarios':     renderScenarios,
-    'decisions':     renderDecisions,
+    'decisions':     () => { if (typeof renderScenarios === 'function') renderScenarios(); renderDecisions(); },
     'settings':      renderSettings,
     'instruments':   () => { if (typeof renderInstruments === 'function') renderInstruments(); },
     'emiCalc':       () => { if (typeof renderEmiCalc === 'function') renderEmiCalc(); },
@@ -13212,40 +13665,7 @@ function wireDashboard() {
   });
   document.getElementById('nwRun').addEventListener('click', () => { state.valuationDate = document.getElementById('nwDate').value; renderNetWorth(); });
   document.getElementById('settingsApply').addEventListener('click', () => {
-    document.querySelectorAll('#settingsRateRows input[data-rate-key]').forEach(input => {
-      const key = input.dataset.rateKey;
-      const val = (Number(input.value)||0)/100;
-      if (key === 'cash')        state.cashRate = val;
-      else if (key === 'salary') state.salaryGrowthRate = val;
-      else if (key === 'expense') state.expenseGrowthRate = val;
-      else if (key.startsWith('inv:')) {
-        const idx = Number(key.split(':')[1]);
-        if (state.investments[idx]) state.investments[idx].rate = val;
-      }
-    });
-    // Appraisal / bump-month dropdowns — previously ignored here, so changing a person's
-    // appraisal month in the dashboard never took effect. Read them too.
-    document.querySelectorAll('#settingsRateRows select[data-bump-key]').forEach(sel => {
-      const key = sel.dataset.bumpKey;
-      const val = Number(sel.value) || 4;
-      if (key === 'p1')       state.p1BumpMonth = val;
-      else if (key === 'p2')  state.p2BumpMonth = val;
-      else if (key === 'exp') state.expenseBumpMonth = val;
-    });
-    // Raise by year: rebuild each shown person's schedule from its rows (incomplete rows dropped).
-    document.querySelectorAll('#settingsRateRows [data-raise-list]').forEach(list => {
-      const pk = list.dataset.raiseList;
-      const rows = [...list.querySelectorAll('[data-raise-row]')].map(r => {
-        const f = k => r.querySelector(`[data-raise-field="${k}"]`).value;
-        const from = f('from') === '' ? NaN : Number(f('from'));
-        const to = f('to') === '' ? from : Number(f('to'));
-        return { from, to, rate: f('rate') === '' ? NaN : Number(f('rate')) / 100, month: Number(f('month')) };
-      });
-      if (!state.raiseSchedule || typeof state.raiseSchedule !== 'object') state.raiseSchedule = {};
-      state.raiseSchedule[pk] = _normRaiseEntries(rows);
-    });
-    const cgTog = document.querySelector('#settingsRateRows .toggle[data-grow-contrib]');
-    if (cgTog) state.growContributions = cgTog.classList.contains('on');
+    readRatesPanel(document.getElementById('settingsRateRows'));   // the same reader as the wizard (step 8)
     scheduleSave();
     renderAll();
     // Switch to Projection so the user sees their changes reflected immediately
@@ -13365,6 +13785,22 @@ function _emiMonthsClosedForm(principal, emi, monthlyRate) {
 }
 
 let _emiCalcState = { loanId: '', principal: 0, roiPct: 8.5, baselineEmi: 0, newEmi: 0, lumpSum: 0, lumpYM: '', stepPct: 0, stepFromYM: '', showTable: false };
+
+// The calculator is a pop-up now (step 7), opened from a loan's Actions menu (pre-loaded with that
+// loan) or from Decisions (custom loan). Same calculator, same Apply / Restore.
+function openLoanCalculator(emiIdx) {
+  renderEmiCalc();
+  const sel = document.getElementById('emiLoanSel');
+  if (sel) { sel.value = (emiIdx == null || emiIdx < 0) ? '' : String(emiIdx); sel.dispatchEvent(new Event('change')); }
+  openScModal('emiCalcModal');
+}
+(function wireLoanCalc() {
+  const wire = () => {
+    document.querySelectorAll('[data-emicalc-close]').forEach(b => { if (!b.dataset.wired) { b.dataset.wired = '1'; b.addEventListener('click', () => closeScModal('emiCalcModal')); } });
+    document.addEventListener('click', e => { if (e.target.closest('#dcLoanCalc')) { e.preventDefault(); openLoanCalculator(null); } });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
+})();
 
 function renderEmiCalc() {
   const body = document.getElementById('emiCalcBody');
@@ -13581,6 +14017,7 @@ function _emiApplyToProjection(test) {
 
 function renderInstruments() {
   const body = document.getElementById('instrumentsBody');
+  if (!body) return;   // the Instruments page was removed; its actions live on Edit balances and Projection rows
   if (!body) return;
   const cur = currencySymbol();
   const invs = state.investments || [];
@@ -13763,6 +14200,7 @@ function openInstrumentActionsMenu(anchorBtn, kind, idx) {
   items.push({ key: 'stepup', label: '↗ Step up / down' });
   items.push({ key: 'pause', label: '❚❚ Pause contributions' });
   items.push({ key: 'resume', label: '▶ Resume contributions' });
+  if (!isInv) items.push({ key: 'calc', label: '↘ Prepay or pay faster…' });
   items.push({ key: 'close', label: isInv ? '✕ Close & redeem all' : '✕ Close (end early)' });
 
   const menu = document.createElement('div');
@@ -13842,6 +14280,7 @@ function handleInstrumentAction(act, kind, idx) {
     openInstrumentCloseModal(kind, idx);
     return;
   }
+  if (act === 'calc') { openLoanCalculator(idx); return; }
 
   // step up / pause / resume → timeline editor, optionally preset to that event type
   openTimelineEditorForState(kind, target, act);
@@ -13868,6 +14307,11 @@ function renderInstrumentHistoryBody() {
 
   // Lifecycle events (scheduled changes) — deletable.
   (target.events || []).forEach((e, i) => {
+    if (e.type === 'valueUpdate') {
+      // A recorded value change (step 5): a record, not a scheduled change, so not deletable.
+      items.push({ sortKey: e.date || ((e.month || '') + '-01'), when: e.month || '', label: 'Value updated ' + fmtMoney(Number(e.from) || 0) + ' → ' + fmtMoney(Number(e.to) || 0), kind: 'record', tag: 'Value update' });
+      return;
+    }
     let label;
     if (e.type === 'close') label = isInv ? 'Close & redeem' : 'Close (end early)';
     else if (e.type === 'setAmount') label = 'Step to ' + fmtMoney(Number(e.amount)||0, true);
@@ -13966,9 +14410,11 @@ function openInstrumentCloseModal(kind, idx) {
         : `This ends <strong>${escapeHtml(target.name)}</strong> early: no further EMIs from the chosen month, and it shows ₹0 in the projection afterwards.`}
     </div>
     <div class="field"><label>Close from month</label><input type="month" id="instCloseMonth" value="${nowYM}" /></div>
+    ${isInv ? '' : `<div class="field" style="margin-top:10px;"><label>Settlement paid to close it (optional)</label><div class="inline-prefix" data-prefix="${cur}"><input type="number" id="instCloseSettle" min="0" step="any" value="" placeholder="the payoff amount your lender quoted" /></div></div>
+    <div class="field" style="margin-top:10px;"><label>Paid from</label><select id="instCloseAccount">${(state.accounts || []).map(a => `<option value="${escapeHtml(a.id)}" ${a.id === 'savings' ? 'selected' : ''}>${escapeHtml(a.name)}</option>`).join('')}</select></div>`}
     ${isInv ? `<div class="field" style="margin-top:10px;"><label>Amount to redeem into savings</label><div class="inline-prefix" data-prefix="${cur}"><input type="number" id="instCloseAmount" min="0" step="any" value="${Math.round(projBal)}" /></div><div style="font-size:11px;color:var(--ink-muted);margin-top:4px;">Balance accumulated up to the month before close. Editable.</div></div>` : ''}
     <div style="font-size:11.5px;color:var(--ink-muted);font-style:italic;margin-top:12px;">
-      ${isInv ? 'If the month is now or earlier, a redemption is logged in your Journal immediately. A future month stays projection-only until it arrives.' : 'A future month stays projection-only until it arrives.'}
+      ${isInv ? 'If the month is now or earlier, a redemption is logged in your Journal immediately. A future month stays projection-only until it arrives.' : 'If the month is now or earlier and you enter a settlement, it is logged in your Journal as a loan settlement (shown on its own line on Projection). A future month stays projection-only until it arrives.'}
     </div>`;
   // Keep the redeem amount in sync when the close month changes.
   if (isInv) {
@@ -14032,9 +14478,106 @@ function confirmInstrumentClose() {
     scheduleSave();
   }
 
+  // EMI closed now or earlier with a settlement: log the payoff in the Journal, marked as a
+  // settlement so Projection shows it on its own line rather than inside the EMI row.
+  const settleEl = document.getElementById('instCloseSettle');
+  const settleAmt = settleEl ? (Number(settleEl.value) || 0) : 0;
+  if (!isInv && closeYM <= nowYM && settleAmt > 0) {
+    const accEl = document.getElementById('instCloseAccount');
+    const tx = {
+      id: 'tx_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,6),
+      type: 'expense', category: 'emi', emiId: target.id, settlement: true,
+      amount: settleAmt, date: _todayISODate(),
+      accountId: (accEl && accEl.value) || ((state.accounts || []).find(a => a.id === 'savings') || state.accounts[0] || {}).id,
+      note: 'Loan settlement · ' + (target.name || ''), source: 'instClose'
+    };
+    state.transactions = state.transactions || [];
+    state.transactions.push(tx);
+    if (typeof window.applyTransactionDelta === 'function') window.applyTransactionDelta(tx, +1);
+    scheduleSave();
+  }
+
   if (typeof renderAll === 'function') renderAll();
   if (typeof renderInstruments === 'function') renderInstruments();
   if (typeof window.renderTodayPage === 'function') window.renderTodayPage();
+  _refreshEditStepFromState();
+}
+
+// Edit balances: after an action that changed saved data, reload the open step from it so its
+// rows show the new balance / events, and "Save & return" cannot write the old figures back.
+function _refreshEditStepFromState() {
+  if (!state || !state._editMode || typeof initWizard !== 'function') return;
+  const st = (typeof currentStep !== 'undefined') ? currentStep : state._editMode;
+  initWizard(); showStep(st); applyEditModeUI();
+}
+// Value of an investment this month (engine), for its Edit balances row.
+let _valueNowCache = { at: 0, map: null };
+function _investmentValueNow(inv) {
+  if (!inv || !inv.name) return null;
+  if (!_valueNowCache.map || Date.now() - _valueNowCache.at > 3000) {
+    try {
+      const p = runProjection({ scenarios: [] }); const i = p.isos.indexOf(_nowYMkey()); const map = {};
+      if (i >= 0) Object.keys(p.bal || {}).forEach(k => { map[k] = p.bal[k][i]; });
+      _valueNowCache = { at: Date.now(), map };
+    } catch (e) { _valueNowCache = { at: Date.now(), map: {} }; }
+  }
+  const v = _valueNowCache.map[inv.id + '_' + inv.name];
+  return (v == null) ? null : v;
+}
+// Actions menu on an Edit balances row. Plan-only changes stay in the form (saved with
+// "Save & return"); money actions and history act on saved data: the step is saved first, the
+// action runs (money actions create a Journal entry), then the step reloads.
+function _editRowMenu(anchor, kind, row, refreshBadge) {
+  _closeInstMenu();
+  const isInv = kind === 'investment';
+  const editing = !!state._editMode;
+  const items = [];
+  if (isInv && editing) items.push({ key: 'addfunds', label: '+ Add funds (invest)' });
+  if (isInv && editing) items.push({ key: 'redeem', label: '− Redeem (cash out)' });
+  items.push({ key: 'timeline', label: '↗ Step up / down, pause, resume' });
+  if (editing && !isInv) items.push({ key: 'calc', label: '↘ Prepay or pay faster…' });
+  if (editing) items.push({ key: 'close', label: isInv ? '✕ Close & redeem all' : '✕ Close / settle early' });
+  if (editing) items.push({ key: 'history', label: isInv ? '☰ View history' : '☰ View payments & changes' });
+  if (!editing) items.push({ key: 'info', label: 'Money actions are available in Edit balances after setup' });
+  const menu = document.createElement('div');
+  menu.className = 'inst-menu';
+  menu.innerHTML = items.map(it => `<button type="button" class="inst-menu-item" data-act="${it.key}" ${it.key === 'info' ? 'disabled style="opacity:.6;cursor:default;"' : ''}>${it.label}</button>`).join('');
+  menu.style.position = 'fixed'; menu.style.visibility = 'hidden';
+  document.body.appendChild(menu);
+  const r = anchor.getBoundingClientRect();
+  const mh = menu.offsetHeight || 200, mw = menu.offsetWidth || 240;
+  let top = r.bottom + 4; if (top + mh > innerHeight - 8) top = Math.max(8, r.top - mh - 4);
+  let left = r.left; if (left + mw > innerWidth - 8) left = Math.max(8, innerWidth - mw - 8);
+  menu.style.top = top + 'px'; menu.style.left = left + 'px'; menu.style.visibility = 'visible';
+  _instMenuEl = menu;
+  menu.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const act = b.dataset.act; if (act === 'info') return;
+    _closeInstMenu();
+    if (act === 'timeline') { openTimelineEditor(kind, row, refreshBadge); return; }
+    _editRowActOnSaved(kind, row, act);
+  }));
+  setTimeout(() => document.addEventListener('click', _instOutsideClose, true), 0);
+}
+function _editRowActOnSaved(kind, row, act) {
+  if (!state._editMode) return;
+  const name = ((row.querySelector('[data-field="name"]') || {}).value || '').trim();
+  const emiId = row.getAttribute('data-emi-id');
+  if (typeof saveStep === 'function' && saveStep(currentStep) === false) return;
+  scheduleSave();
+  const list = kind === 'emi' ? (state.emis || []) : (state.investments || []);
+  let idx = kind === 'emi' && emiId ? list.findIndex(x => x && x.id === emiId) : -1;
+  if (idx < 0) idx = list.findIndex(x => x && (x.name || '').trim() === name);
+  if (idx < 0) { alert('Save this row first (give it a name), then use its actions.'); _refreshEditStepFromState(); return; }
+  const watch = (id) => {
+    const ov = document.getElementById(id); if (!ov) return;
+    const obs = new MutationObserver(() => { if (!ov.classList.contains('show')) { obs.disconnect(); _valueNowCache.map = null; _refreshEditStepFromState(); } });
+    obs.observe(ov, { attributes: true, attributeFilter: ['class'] });
+  };
+  if (act === 'addfunds' || act === 'redeem') { handleInstrumentAction(act, kind, idx); watch('txModalOverlay'); return; }
+  if (act === 'close') { openInstrumentCloseModal(kind, idx); return; }
+  if (act === 'history') { openInstrumentHistory(kind, idx); watch('instHistoryModal'); return; }
+  if (act === 'calc') { openLoanCalculator(idx); watch('emiCalcModal'); return; }
 }
 
 // Open the timeline editor bound directly to a state object (Instruments page variant).
@@ -14065,6 +14608,7 @@ function renderEditGrid() {
     { step:3, label:'Expenses',    desc:`${fmtMoney(totalExpense,true)}/mo · ${(state.expenseOneOffs||[]).length} one-off` },
     { step:4, label:'EMIs',        desc:`${(state.emis||[]).length} active` },
     { step:5, label:'Investments', desc:`${(state.investments||[]).length} instruments` },
+    { step:'oneoffs', label:'Planned one-offs', desc:`${(state.expenseOneOffs||[]).length + (state.incomeOneOffs||[]).length} planned` },
     { step:6, label:'Accounts',    desc:`${(state.accounts||[]).length} accounts` },
     { step:7, label:'Retirement',  desc: state.retEnabled ? `Retire at ${state.p1RetireAge}${state.mode==='partner'?' / '+state.p2RetireAge:''} · ${state.retExpensePct}% expenses` : 'Not set up — tap to plan' },
     { step:8, label:'Rates',       desc:`Cash ${((state.cashRate||0.04)*100).toFixed(2)}% · ${(state.investments||[]).length} investment rate(s)` }
@@ -14077,7 +14621,7 @@ function renderEditGrid() {
      </div>`
   ).join('');
   grid.querySelectorAll('.edit-card').forEach(card => {
-    card.addEventListener('click', () => openSingleStepEdit(Number(card.dataset.step)));
+    card.addEventListener('click', () => card.dataset.step === 'oneoffs' ? openOneOffModal() : openSingleStepEdit(Number(card.dataset.step)));
   });
 }
 
