@@ -2403,7 +2403,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.02';
+const APP_VERSION = '2026.12.03.03';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -6469,8 +6469,35 @@ function runProjection(overrides={}) {
     const liabSeries = new Array(n).fill(0);
     for (let i = 0; i < n; i++) {
       accts.forEach(a => { if (a.type === 'liability') liabSeries[i] += (result.accountBal[a.id] || [])[i] || 0; });
-      // From the current month on, cards are cleared from that month's cash (sharedCurrentMonthClose).
-      if ((result.isos || [])[i] >= _nowYMkey()) liabSeries[i] = 0;
+    }
+    // Card balances per month (v2026.12.03.03), ONE series for Projection, Net Worth, Debts and
+    // Decisions: past months = the card's actual balance at that month end (today's balance with
+    // later entries undone, like past cash); this month and after = today's balance, a debt until
+    // you log a payment (no payment date is assumed).
+    {
+      const nowYm = _nowYMkey();
+      const cardBal = {};
+      accts.filter(a => a && a.type === 'liability').forEach(a => {
+        const live = Number(a.openingBalance) || 0;
+        const byYm = {};
+        (state.transactions || []).forEach(tx => {
+          if (!tx || !tx.date) return;
+          const d = accountDeltaFor(tx, a.id, a.type);
+          if (d) byYm[tx.date.slice(0, 7)] = (byYm[tx.date.slice(0, 7)] || 0) + d;
+        });
+        const yms = Object.keys(byYm).sort();
+        cardBal[a.id] = (result.isos || []).map(iso => {
+          if (iso >= nowYm) return live;
+          let later = 0;
+          for (const ym of yms) if (ym > iso) later += byYm[ym];
+          return live - later;
+        });
+      });
+      for (let i = 0; i < n; i++) {
+        let t = 0; Object.keys(cardBal).forEach(k => { t += cardBal[k][i] || 0; });
+        liabSeries[i] = t;
+      }
+      result.cardBal = cardBal;
     }
     result.liabSeries = liabSeries;
     for (let i = 0; i < n; i++) {
@@ -7969,13 +7996,9 @@ function sharedCurrentMonthClose(p) {
   // Rs 10,000 and net worth by Rs 20,000. Card-charged expenses are still excluded from
   // remainingSpend above, so they are not counted there either; they reduce the balance only
   // when the bill is actually paid, which arrives as a transfer out of cash.
-  // Card balances (v2026.12.03.02): what you OWE on every card today (carried from last month plus
-  // this month's charges, less payments logged) is cleared from this month's cash; a card IN CREDIT
-  // adds to it, since your next card spending uses that credit before cash. So this is the cash you
-  // will have at month end after clearing every card. From this month on the plan shows the cards
-  // at zero (see the liabilities step in runProjection), so Net Worth is unchanged.
-  const cardsSigned = (state.accounts || []).filter(a => a && a.type === 'liability').reduce((t, a) => t + (Number(a.openingBalance) || 0), 0);
-  return liveSav + Math.max(0, liveSal) + cardsSigned
+  // Card balances are a DEBT (v2026.12.03.03), not deducted here: this is what will be in Savings
+  // + Salary at month end. "Pending card dues" and "Cash after card dues" sit beside it.
+  return liveSav + Math.max(0, liveSal)
        + remainingIncome + remainingRedeem
        - remainingSpend - remainingInv;
 }
@@ -7997,18 +8020,11 @@ function sharedCurrentMonthClose(p) {
 // money owed TO you: it is not a debt, and is returned separately so totals still add up.
 function debtsAt(p, idx) {
   const cardsOwed = [], cardsCredit = [];
-  const cleared = ((p.isos || [])[idx] || '') >= _nowYMkey();
   (p.accounts || state.accounts || []).filter(a => a.type === 'liability').forEach(a => {
-    if (cleared) {
-      // From this month on, cards are cleared from the month's cash: shown for information only.
-      const live = Number(a.openingBalance) || 0;
-      if (live < 0) cardsOwed.push({ name: `${a.name}: owed today ${fmtMoney(-live)}, cleared from this month's cash (not counted again)`, val: 0 });
-      else if (live > 0) cardsOwed.push({ name: `${a.name}: ${fmtMoney(live)} in credit, counted in this month's cash`, val: 0 });
-      return;
-    }
-    const bal = ((p.accountBal && p.accountBal[a.id]) || [])[idx];
+    const ser = (p.cardBal && p.cardBal[a.id]) || (p.accountBal && p.accountBal[a.id]) || [];
+    const bal = ser[idx];
     const v = (bal != null) ? bal : (Number(a.openingBalance) || 0);
-    if (v < 0) cardsOwed.push({ name: a.name + ' (owed)', val: -v });
+    if (v < 0) cardsOwed.push({ name: a.name + ' (card dues)', val: -v });
     else if (v > 0) cardsCredit.push({ name: a.name + ' (in credit)', val: v });
   });
   const loans = [];
@@ -8153,8 +8169,8 @@ function ledgerConsistencyCheck() {
     {
       const mm = [];
       const liq = _dcLiquidSeries(p), inv = _dcLiquidInvSeries(p);
-      p.isos.forEach((iso, i) => { if (!near(liq[i] - (inv[i] || 0), chain[i], 1)) mm.push(`${iso}: Decisions cash ${r0(liq[i] - inv[i])} vs chain ${r0(chain[i])}`); });
-      add('decisionUsesChain', 'Decisions\' cash cover = shared savings chain + liquid investments, every month', mm);
+      p.isos.forEach((iso, i) => { const want = chain[i] + ((p.liabSeries || [])[i] || 0); if (!near(liq[i] - (inv[i] || 0), want, 1)) mm.push(`${iso}: Decisions cash ${r0(liq[i] - inv[i])} vs cash after card dues ${r0(want)}`); });
+      add('decisionUsesChain', 'Decisions\' cash cover = cash after card dues + liquid investments, every month', mm);
     }
     // 6. account view sign rules = what logging actually did, entry by entry
     {
@@ -10112,6 +10128,9 @@ function renderBudget() {
   // Account Balances row also bridges from. This guarantees:
   //   "June top Savings" == "May bottom Cash Balance" exactly.
   const cashBalanceVals = _eomSavingsChain.slice();
+  // Card balances for the visible months (the one series built in runProjection).
+  const _cardVals = (p.liabSeries || []).slice(sliceFrom, sliceTo);
+  const _cardAccId = ((state.accounts || []).find(a => a && a.type === 'liability') || {}).id || 'cc';
   // The row is TOTAL CASH, not the savings account alone: it pools savings and the salary
   // account, since salary is a transit account whose residue sweeps into savings. Labelling
   // it "Savings" invited a direct comparison against the savings balance alone, which is a
@@ -10131,7 +10150,9 @@ function renderBudget() {
 
   document.getElementById('budgetCashBalance').innerHTML =
     `<tr class="section-head"><th colspan="${colspan}">Cash at end of month <span style="color:var(--ink-muted);font-size:11px;font-style:italic;">— savings + salary account</span>${_futureNote}</th></tr>` +
-    `<tr class="subtotal pj-click" data-pj-ledger="savings" title="See every movement"><th><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-right:8px;"></span>Cash (end of month)</th>${cells(cashBalanceVals)}</tr>`;
+    `<tr class="subtotal pj-click" data-pj-ledger="savings" title="See every movement"><th><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-right:8px;"></span>Cash (end of month)</th>${cells(cashBalanceVals)}</tr>` +
+    `<tr class="pj-click" data-pj-ledger="${escapeHtml(_cardAccId)}" title="See the card's entries"><th>Pending card dues <span style="font-size:10.5px;color:var(--ink-muted);font-style:italic;">a debt until you pay it</span></th>${cells(_cardVals)}</tr>` +
+    `<tr class="subtotal"><th>Cash after card dues</th>${cells(cashBalanceVals.map((v, k) => v + (_cardVals[k] || 0)))}</tr>`;
 
   // Clear the now-unused transfers section (legacy from prior design).
   const transfersAnchor = document.getElementById('budgetTransfers');
@@ -10547,7 +10568,8 @@ function renderNetWorth() {
   // Liquidity (v2026.12.03.02) = month-end cash, the same figure as the Projection sheet (after
   // clearing cards) + investments marked liquid. It used the live Savings balance for the current
   // month, which left out the Salary account and the rest of the month.
-  const _cashForLiquidity = cashAtDate;
+  const _cardAtDate = (p.liabSeries || [])[idx] || 0;      // negative when owed
+  const _cashForLiquidity = cashAtDate + _cardAtDate;     // cash after card dues
   const lqAtDate = lqInvAtDate + _cashForLiquidity;
   const totContrib = p.investments.reduce((a,inv)=>{ const k=inv.id+'_'+inv.name; return a+(p.contribSeries[k]?.[idx]||0); },0);
   const openInvBal = p.investments.reduce((a,i)=>a+i.balance,0);
@@ -10589,7 +10611,8 @@ function renderNetWorth() {
   // started with exactly that. Components are gathered here, where they were computed, so
   // the panel reports the same arithmetic the card does rather than recreating it.
   const _nwLiquidParts = [
-    { name: 'Cash at month end (as on Projection, after clearing cards)', val: _cashForLiquidity },
+    { name: 'Cash at month end (as on Projection)', val: cashAtDate },
+    ...(_cardAtDate ? [{ name: _cardAtDate < 0 ? 'Pending card dues' : 'Card credit', val: _cardAtDate }] : []),
     ...p.investments.filter(i => i.liquid).map(inv => ({ name: inv.name, val: p.bal[inv.id + '_' + inv.name][idx] || 0 }))
   ];
   const _nwIlliquidParts = p.investments.filter(i => !i.liquid)
@@ -10600,7 +10623,7 @@ function renderNetWorth() {
   // it exactly. Cash here is the month-end figure the headline uses; the Liquidity tile keeps the
   // live savings balance for the current month, as before.
   const _nwTotalParts = [
-    { name: 'Cash at month end (after clearing cards)', val: cashAtDate },
+    { name: 'Cash at month end (before card dues)', val: cashAtDate },
     { name: 'Investments marked liquid', val: lqInvAtDate },
     { name: 'Non-liquid assets', val: nonLiquidAtDate },
     ...(_nwScAsset ? [{ name: 'Land / house bought in a scenario (current value)', val: _nwScAsset }] : []),
@@ -12231,7 +12254,7 @@ function _dcLiquidSeries(proj) {
   let chain = null;
   try { if (typeof projectSavingsChain === 'function') chain = projectSavingsChain(proj); } catch (e) { chain = null; }
   for (let i = 0; i < n; i++) {
-    out[i] = (chain && isFinite(chain[i])) ? chain[i] : (proj.cashSeries[i] || 0);
+    out[i] = ((chain && isFinite(chain[i])) ? chain[i] : (proj.cashSeries[i] || 0)) + ((proj.liabSeries || [])[i] || 0);   // after card dues
   }
   const inv = _dcLiquidInvSeries(proj);
   for (let i = 0; i < n; i++) out[i] += inv[i];
