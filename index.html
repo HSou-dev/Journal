@@ -1989,7 +1989,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
 
     <section class="section" id="decisions">
       <h1 class="section-title">Should you, and <em>when</em>?</h1>
-      <p class="section-sub">Your scenarios are things that may happen: a car, a child, a raise, a new SIP. Set each one <strong>Off</strong>, <strong>Trying it out</strong> (shown on every page and used as background for your questions) or <strong>In my plan</strong>. Then ask a question about any purchase or SIP: it is answered against your real logged numbers, with everything you are trying out or have in your plan as the background.</p>
+      <p class="section-sub">Your scenarios are things that may happen: a car, a child, a raise, a new SIP. <strong>Switch one on</strong> to count it when your questions are answered. <strong>Preview</strong> shows it on every page (Projection, Dashboard, Net Worth) while you look around. <strong>Commit to base</strong> makes it part of your real plan (Budget, Journal, everything); <strong>Remove from base</strong> takes it out again. Then ask a question about any purchase or SIP: it is answered against your real numbers, with every switched-on scenario in the background.</p>
 
       <div class="card" style="margin-bottom:16px;">
         <div class="card-head">Your scenarios</div>
@@ -2001,15 +2001,17 @@ tr:hover td { background: rgba(255,255,255,0.01); }
         <div id="dcScenImpact" style="margin-top:10px;"></div>
       </div>
 
-      <div class="card-head" style="margin:6px 0 10px;">Questions</div>
+      <div class="card-head" style="margin:6px 0 10px;">Questions <span id="dcUpdating" style="display:none;font-size:11px;font-weight:400;color:var(--ink-muted);font-style:italic;margin-left:8px;">Updating answers…</span></div>
       <div id="dcList" style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;"></div>
       <div style="margin-bottom:20px;display:flex;gap:8px;flex-wrap:wrap;"><button class="btn" id="dcAdd">+ Ask a new question</button><button class="btn ghost" id="dcLoanCalc">Loan calculator</button></div>
 
       <div id="dcCompare" style="margin-bottom:16px;"></div>
       <div id="dcDetail"></div>
 
-      <div class="card" style="margin:16px 0;"><div class="card-head">Net Worth · Base vs Scenarios</div><div class="chart-wrap tall"><canvas id="scComparison"></canvas></div></div>
+      <details id="scChartsBox" style="margin-top:16px;"><summary style="cursor:pointer;font-size:12.5px;color:var(--ink-dim);padding:6px 0;">Show charts (Net Worth by scenario)</summary>
+      <div class="card" style="margin:10px 0 16px;"><div class="card-head">Net Worth · Base vs Scenarios</div><div class="chart-wrap tall"><canvas id="scComparison"></canvas></div></div>
       <div class="card"><div class="card-head">Ending Net Worth · by scenario</div><div class="chart-wrap"><canvas id="scEnding"></canvas></div></div>
+      </details>
     </section>
 
     <!-- Decision editor modal -->
@@ -2403,7 +2405,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.03';
+const APP_VERSION = '2026.12.03.04';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -5529,9 +5531,12 @@ function setPreviewMode(scenarioIds) {
   // A previewed scenario is always switched on (Preview needs the toggle on).
   (state.scenarios || []).forEach(sc => { if (!sc.committed && (state._previewScenarioIds || []).includes(sc.id)) sc.enabled = true; });
   updatePreviewBanner();
-  // Re-render everything so the preview takes effect
-  renderAll();
-  if (window.renderTodayPage) window.renderTodayPage();
+  // Redraw only the page you are on; every page redraws itself when you open it (activateSection).
+  // On Decisions a preview changes nothing in the answers, so only the scenario rows redraw.
+  const _active = (document.querySelector('.section.active') || {}).id;
+  if (_active === 'decisions') { if (typeof renderScenarios === 'function') renderScenarios(); }
+  else if (_active && window._sectionRenderMap && window._sectionRenderMap[_active]) window._sectionRenderMap[_active]();
+  else { renderAll(); if (window.renderTodayPage) window.renderTodayPage(); }
 }
 
 function togglePreviewScenario(scId) {
@@ -11958,6 +11963,12 @@ function _dcInvestProbe(p, A, startIso, amount, backdrop) {
 }
 // Largest SIP (step DC_INVEST_STEP) that passes both tests, by bisection: more SIP never adds cash.
 function _dcInvestCapacity(p, appetiteKey, startIso, backdrop) {
+  if (!backdrop && _dcMemo.active && !_dcExcludeIds) {
+    return _dcMemoGet('inv|' + JSON.stringify(p) + '|' + appetiteKey + '|' + startIso, () => _dcInvestCapacityRaw(p, appetiteKey, startIso));
+  }
+  return _dcInvestCapacityRaw(p, appetiteKey, startIso, backdrop);
+}
+function _dcInvestCapacityRaw(p, appetiteKey, startIso, backdrop) {
   const A = DECISION_APPETITES[appetiteKey] || DECISION_APPETITES.comfortable;
   const inv = _dcInvestInstrument(p);
   if (!inv) return { error:'That investment no longer exists. Edit the question and pick another.' };
@@ -12305,6 +12316,13 @@ function _dcScenAt(proj, i, excludeId) {
    Each constraint is tracked at its own worst month across the whole tenure,
    so the UI can name which month binds and by how much. */
 function evaluateDecisionAt(dec, appetiteKey, monthIso) {
+  if (_dcMemo.active && !_dcExcludeIds) {
+    _dcSyncFromScenario(dec);
+    return _dcMemoGet('ev|' + JSON.stringify(dec.params) + '|' + (dec.scenarioId || '') + '|' + (dec.name || '') + '|' + appetiteKey + '|' + monthIso, () => _evaluateDecisionAtRaw(dec, appetiteKey, monthIso));
+  }
+  return _evaluateDecisionAtRaw(dec, appetiteKey, monthIso);
+}
+function _evaluateDecisionAtRaw(dec, appetiteKey, monthIso) {
   const A = DECISION_APPETITES[appetiteKey] || DECISION_APPETITES.comfortable;
   _dcSyncFromScenario(dec);
   const p = Object.assign({}, dec.params, { month: monthIso });
@@ -12567,7 +12585,37 @@ function _dcPaintEditor() {
   }));
 }
 
+// Speed (v2026.12.03.04): answers are remembered for as long as nothing they depend on changes
+// (everything in state except what you are looking at: previews, the visible months, the
+// valuation month). A click updates its row at once; answers refresh a moment later, once.
+const _dcMemo = { sig: null, map: new Map(), active: false };
+function _dcStateSig() {
+  const skip = { _previewMode: 1, _previewScenarioIds: 1, budgetStart: 1, budgetEnd: 1, valuationDate: 1, _budgetActualsMonth: 1 };
+  try { return JSON.stringify(state, (k, v) => (skip[k] ? undefined : v)) + '|' + _nowYMkey(); } catch (e) { return String(Math.random()); }
+}
+function _dcMemoGet(key, fn) {
+  if (!_dcMemo.active || _dcMemo.sig == null) return fn();   // only while the Decisions page draws
+  if (_dcMemo.map.has(key)) return _dcMemo.map.get(key);
+  const v = fn(); _dcMemo.map.set(key, v); return v;
+}
+let _dcRefreshTimer = null;
+function _scheduleDecisionsRefresh() {
+  const note = document.getElementById('dcUpdating');
+  if (note) note.style.display = '';
+  clearTimeout(_dcRefreshTimer);
+  _dcRefreshTimer = setTimeout(() => {
+    try { renderDecisions(); } finally { const n2 = document.getElementById('dcUpdating'); if (n2) n2.style.display = 'none'; }
+  }, 180);
+}
+
 function renderDecisions() {
+  // Answers are remembered only while this page draws, and only for the exact data they came from.
+  const sig = _dcStateSig();
+  if (_dcMemo.sig !== sig) { _dcMemo.sig = sig; _dcMemo.map = new Map(); }
+  _dcMemo.active = true;
+  try { _renderDecisionsInner(); } finally { _dcMemo.active = false; }
+}
+function _renderDecisionsInner() {
   if (!Array.isArray(state.decisions)) state.decisions = [];
 
   _dcRenderScenToggles();
@@ -12643,8 +12691,12 @@ function renderDecisionDetail() {
   const token = ++_dcRenderToken;
   setTimeout(() => {
     let html = '';
+    // The answer panel is the heaviest part: it reuses remembered results too, for exactly this data.
+    { const sig = _dcStateSig(); if (_dcMemo.sig !== sig) { _dcMemo.sig = sig; _dcMemo.map = new Map(); } }
+    _dcMemo.active = true;
     try { html = _dcBuildDetail(d); }
     catch (e) { html = `<div class="card"><div class="card-head">Could not work this through</div><div style="padding:12px 0;font-size:13px;color:var(--red);">${escapeHtml(e.message)}</div></div>`; }
+    finally { _dcMemo.active = false; }
     if (token !== _dcRenderToken) return;   // superseded by a newer request
     host.innerHTML = html;
   }, 20);
@@ -13019,7 +13071,10 @@ function initDecisionsUI() {
     window.renderScenarios = function () {
       const r = orig.apply(this, arguments);
       const sec = document.getElementById('decisions');
-      if (sec && sec.classList.contains('active')) renderDecisions();
+      // Refresh the answers a moment later, once, from remembered results where nothing they
+      // depend on changed (v2026.12.03.04). It used to recompute every answer synchronously on
+      // every redraw of the scenario rows, so every click waited for all of it.
+      if (sec && sec.classList.contains('active')) _scheduleDecisionsRefresh();
       return r;
     };
     window.renderScenarios.__dcHooked = true;
@@ -13095,7 +13150,7 @@ function renderScenarios() {
           // Switching a scenario off also stops its preview (Preview needs it on).
           if (sc.enabled === false && (state._previewScenarioIds || []).includes(id)) setPreviewMode(state._previewScenarioIds.filter(x => x !== id));
           renderScenarios();
-          if (typeof renderDecisions === 'function') renderDecisions();
+          _scheduleDecisionsRefresh();   // answers depend on what is switched on
         }
       });
     });
@@ -13126,14 +13181,13 @@ function renderScenarios() {
       });
     });
     listEl.querySelectorAll('[data-sc-uncommit]').forEach(btn => {
-      btn.addEventListener('click', () => { uncommitScenario(btn.dataset.scUncommit); renderScenarios(); if (typeof renderDecisions === 'function') renderDecisions(); });
+      btn.addEventListener('click', () => { uncommitScenario(btn.dataset.scUncommit); renderScenarios(); _scheduleDecisionsRefresh(); });
     });
     listEl.querySelectorAll('[data-sc-preview]').forEach(btn => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.scPreview;
         togglePreviewScenario(id);
-        renderScenarios();
-        if (typeof renderDecisions === 'function') renderDecisions();
+        renderScenarios();   // a preview changes what pages show, not the answers
       });
     });
     listEl.querySelectorAll('[data-sc-commit]').forEach(btn => {
@@ -13141,12 +13195,17 @@ function renderScenarios() {
         const id = btn.dataset.scCommit;
         commitScenarioToBase(id);
         renderScenarios();
-        if (typeof renderDecisions === 'function') renderDecisions();
+        _scheduleDecisionsRefresh();
       });
     });
   }
 
   // Build comparison datasets: base + each enabled scenario
+  // Charts are calculated only when "Show charts" is open (speed: they ran the engine once per
+  // scenario on every click).
+  const _box = document.getElementById('scChartsBox');
+  if (_box && !_box.dataset.wired) { _box.dataset.wired = '1'; _box.addEventListener('toggle', () => { if (_box.open) renderScenarios(); }); }
+  if (_box && !_box.open) return;
   const base = runProjection({ scenarios: [] });
   const enabledScenarios = state.scenarios.filter(s => s.enabled !== false);
   const datasets = [
@@ -13630,7 +13689,7 @@ function wireDashboard() {
     _budgetActualsMonth = currentCalendarMonth();
     renderBudgetActuals();
   });
-  const sectionRenderMap = {
+  const sectionRenderMap = window._sectionRenderMap = {
     'dashboard':     renderDashboard,
     'today':         () => { if (window.renderTodayPage) window.renderTodayPage(); },
     'budgetActuals': renderBudgetActuals,
