@@ -2405,7 +2405,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.04';
+const APP_VERSION = '2026.12.03.05';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -2747,6 +2747,22 @@ function migrateState(s) {
     //    'enabled'-only assumptions are switched off, as agreed with the user).
     //  - each purchase question without a scenario gets one (Off) holding its inputs, and reads
     //    them from there from now on. Nothing is merged: look-alikes are flagged on the card.
+    // v2026.12.03.05: child age bands. Old band names were fixed text ("0–3 (infant/toddler)") that
+    // did not follow the ages actually stored, so a band named 0–3 could cover age 0 only. Once:
+    // each band's ages are set to the range in its name (0–3 -> ages 0–2, i.e. maxAge 3), and the
+    // name becomes a plain stage note. Amounts are untouched.
+    if (!s._kidBandsMigrated) {
+      (s.scenarios || []).forEach(sc => {
+        if (!sc || sc.type !== 'kid' || !sc.params || !Array.isArray(sc.params.ageBands)) return;
+        sc.params.ageBands.forEach(b => {
+          const m = String(b && b.label || '').match(/^\s*(\d+)\s*[–-]\s*(\d+)\s*\((.*)\)\s*$/);
+          if (!m) return;
+          b.maxAge = Number(m[2]);
+          b.label = m[3];
+        });
+      });
+      s._kidBandsMigrated = true;
+    }
     if (!s._scStateMigrated) {
       const pv = (s._previewMode && Array.isArray(s._previewScenarioIds)) ? s._previewScenarioIds : [];
       (s.scenarios || []).forEach(sc => { if (sc && !sc.committed) sc.enabled = pv.includes(sc.id); });
@@ -10788,11 +10804,11 @@ function defaultParamsForType(type) {
   if (type === 'house')      return { month: futureIso, purchaseKind: 'house', cost: 8000000, downMode: 'pct', downPct: 20, downAmount: 0, loanYears: 20, loanRate: 0.085 };
   if (type === 'sabbatical') return { startMonth: futureIso, months: 6, partnerWorks: state.mode === 'partner' };
   if (type === 'kid')        return { startMonth: futureIso, lumpSum: 100000, monthlyCost: 0, ageBands: [
-    { maxAge: 3,  amount: 18000, label: '0–3 (infant/toddler)' },
-    { maxAge: 6,  amount: 22000, label: '3–6 (preschool)' },
-    { maxAge: 15, amount: 28000, label: '6–15 (school)' },
-    { maxAge: 18, amount: 35000, label: '15–18 (senior school)' },
-    { maxAge: 22, amount: 45000, label: '18–22 (higher ed)' }
+    { maxAge: 3,  amount: 18000, label: 'infant/toddler' },
+    { maxAge: 6,  amount: 22000, label: 'preschool' },
+    { maxAge: 15, amount: 28000, label: 'school' },
+    { maxAge: 18, amount: 35000, label: 'senior school' },
+    { maxAge: 22, amount: 45000, label: 'higher education' }
   ] };
   if (type === 'retirement') return { startMonth: (yyyy + 20) + '-' + String(today.getMonth() + 1).padStart(2, '0'), expenseReductionPct: 30 };
   if (type === 'custom')     return { incomeOneOffs: [], expenseOneOffs: [], monthlyExpenseStart: '', monthlyExpenseAmount: 0, monthlyIncomeStart: '', monthlyIncomeAmount: 0 };
@@ -10821,7 +10837,7 @@ function scenarioSummary(sc) {
     if (Array.isArray(p.ageBands) && p.ageBands.length) {
       const first = p.ageBands[0];
       const toAge = p.ageBands[p.ageBands.length - 1].maxAge;
-      return `${p.startMonth} · from ${fmtMoney(first.amount||0,true)}/mo · age-based to ${toAge}${p.lumpSum?' · '+fmtMoney(p.lumpSum,true)+' upfront':''}`;
+      return `${p.startMonth} · from ${fmtMoney(first.amount||0,true)}/mo · age-based to age ${Math.max(0, toAge - 1)}${p.lumpSum?' · '+fmtMoney(p.lumpSum,true)+' upfront':''}`;
     }
     return `${p.startMonth} · ${fmtMoney(p.monthlyCost||0,true)}/mo${p.lumpSum?' · '+fmtMoney(p.lumpSum,true)+' upfront':''}`;
   }
@@ -11165,16 +11181,20 @@ function renderScenarioFields(sc) {
   }
   if (sc.type === 'kid') {
     const bands = Array.isArray(p.ageBands) && p.ageBands.length ? p.ageBands : [
-      { maxAge: 3, amount: 18000, label: '0–3 (infant/toddler)' },
-      { maxAge: 6, amount: 22000, label: '3–6 (preschool)' },
-      { maxAge: 15, amount: 28000, label: '6–15 (school)' },
-      { maxAge: 18, amount: 35000, label: '15–18 (senior school)' },
-      { maxAge: 22, amount: 45000, label: '18–22 (higher ed)' }
+      { maxAge: 3, amount: 18000, label: 'infant/toddler' },
+      { maxAge: 6, amount: 22000, label: 'preschool' },
+      { maxAge: 15, amount: 28000, label: 'school' },
+      { maxAge: 18, amount: 35000, label: 'senior school' },
+      { maxAge: 22, amount: 45000, label: 'higher education' }
     ];
+    // Each band shows the ages it REALLY covers (v2026.12.03.05): from the previous band's end to
+    // "to age" (inclusive). Stored as maxAge = to age + 1 (the age it ends before), as the engine reads.
+    const _bandName = l => { const m = String(l || '').match(/^\s*\d+\s*[–-]\s*\d+\s*\((.*)\)\s*$/); return m ? m[1] : String(l || ''); };
+    const _range = (from, to) => to < from ? `<span style="color:var(--red);">to age must be at least ${from}</span>` : (from === to ? `Age ${from}` : `Ages ${from}–${to}`);
     const bandRows = bands.map((b, i) => `
       <div class="grid-2" data-kid-band="${i}" style="gap:8px;align-items:end;margin-bottom:6px;">
-        <div class="field"><label style="font-size:11px;">${escapeHtml(b.label || ('band ' + (i+1)))}<br><span style="color:var(--ink-muted);">until age ${b.maxAge}</span></label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-kid-band-amount="${i}" min="0" step="any" value="${b.amount||0}" /></div></div>
-        <div class="field"><label style="font-size:11px;">until age</label><input type="number" data-kid-band-maxage="${i}" min="0" max="30" step="1" value="${b.maxAge||0}" /></div>
+        <div class="field"><label style="font-size:11px;"><strong data-kid-band-range="${i}">${_range(i === 0 ? 0 : (Number(bands[i-1].maxAge) || 0), (Number(b.maxAge) || 0) - 1)}</strong> · <input type="text" data-kid-band-name="${i}" value="${escapeHtml(_bandName(b.label))}" placeholder="stage (optional)" style="display:inline-block;width:auto;max-width:150px;padding:2px 6px;font-size:11px;" /></label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-kid-band-amount="${i}" min="0" step="any" value="${b.amount||0}" /></div></div>
+        <div class="field"><label style="font-size:11px;">to age (inclusive)</label><input type="number" data-kid-band-toage="${i}" min="0" max="30" step="1" value="${Math.max(0, (Number(b.maxAge) || 0) - 1)}" /></div>
       </div>`).join('');
     return nameField + `
       <div class="grid-2" style="gap:10px;">
@@ -11644,6 +11664,21 @@ function bindScenarioFieldHandlers(sc) {
     recomputeEmi(); // initial paint
   }
 
+  // ── Kid scenario: keep each band's "Ages A–B" in step with what is typed ──
+  {
+    const w0 = document.getElementById('scEditFields');
+    const syncRanges = () => {
+      const rows = w0 ? [...w0.querySelectorAll('#scKidBands [data-kid-band]')] : [];
+      let from = 0;
+      rows.forEach((row, i) => {
+        const to = Number(row.querySelector(`[data-kid-band-toage="${i}"]`)?.value) || 0;
+        const el = row.querySelector(`[data-kid-band-range="${i}"]`);
+        if (el) el.innerHTML = to < from ? `<span style="color:var(--red);">to age must be at least ${from}</span>` : (from === to ? `Age ${from}` : `Ages ${from}–${to}`);
+        from = to + 1;
+      });
+    };
+    if (w0 && w0.querySelector('#scKidBands')) w0.querySelectorAll('[data-kid-band-toage]').forEach(inp => inp.addEventListener('input', syncRanges));
+  }
   // ── Kid scenario: live lifetime-cost preview ──
   const kidPreview = document.getElementById('scKidPreview');
   if (kidPreview) {
@@ -11653,7 +11688,7 @@ function bindScenarioFieldHandlers(sc) {
       const bands = [];
       bandEls.forEach((row, i) => {
         bands.push({
-          maxAge: Number(row.querySelector(`[data-kid-band-maxage="${i}"]`)?.value) || 0,
+          maxAge: (Number(row.querySelector(`[data-kid-band-toage="${i}"]`)?.value) || 0) + 1,
           amount: Number(row.querySelector(`[data-kid-band-amount="${i}"]`)?.value) || 0
         });
       });
@@ -11669,7 +11704,7 @@ function bindScenarioFieldHandlers(sc) {
       const toAge = bands.length ? bands[bands.length - 1].maxAge : 0;
       kidPreview.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:baseline;">
-          <span style="color:var(--ink-muted);font-size:11px;text-transform:uppercase;letter-spacing:0.08em;">Est. total to age ${toAge}</span>
+          <span style="color:var(--ink-muted);font-size:11px;text-transform:uppercase;letter-spacing:0.08em;">Est. total to age ${Math.max(0, toAge - 1)} (inclusive)</span>
           <span style="font-size:18px;font-weight:700;color:var(--gold-bright);font-family:'JetBrains Mono',monospace;">${fmtMoney(total, true)}</span>
         </div>
         <div style="margin-top:4px;color:var(--ink-muted);font-size:11px;font-style:italic;">Nominal (excludes annual growth, which the projection applies). Growth makes the real figure higher.</div>`;
@@ -11716,13 +11751,14 @@ function readScenarioEditFields(sc) {
   if (kidBandsWrap) {
     const bandEls = kidBandsWrap.querySelectorAll('[data-kid-band]');
     if (bandEls.length) {
-      const labels = ['0–3 (infant/toddler)','3–6 (preschool)','6–15 (school)','15–18 (senior school)','18–22 (higher ed)'];
+      const labels = ['infant/toddler','preschool','school','senior school','higher education'];
       const arr = [];
       bandEls.forEach((row, i) => {
         const amount = Number(row.querySelector(`[data-kid-band-amount="${i}"]`)?.value) || 0;
-        const maxAge = Number(row.querySelector(`[data-kid-band-maxage="${i}"]`)?.value) || 0;
-        const existingLabel = (sc.params.ageBands && sc.params.ageBands[i] && sc.params.ageBands[i].label) || labels[i] || ('band ' + (i+1));
-        arr.push({ maxAge, amount, label: existingLabel });
+        const maxAge = (Number(row.querySelector(`[data-kid-band-toage="${i}"]`)?.value) || 0) + 1;
+        const nameEl = row.querySelector(`[data-kid-band-name="${i}"]`);
+        const name = nameEl ? nameEl.value.trim() : ((sc.params.ageBands && sc.params.ageBands[i] && sc.params.ageBands[i].label) || labels[i] || ('band ' + (i+1)));
+        arr.push({ maxAge, amount, label: name });
       });
       sc.params.ageBands = arr;
     }
