@@ -2405,7 +2405,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.06';
+const APP_VERSION = '2026.12.03.07';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -12484,15 +12484,51 @@ function findMaxAffordable(dec, appetiteKey, monthIso) {
   let lo = 0, hi = Math.max(base * 2.5, 1000000), bestOk = 0;
   for (let it = 0; it < DC_LIMITS.bisectIters && (hi - lo) > DC_LIMITS.bisectStopRs; it++) {
     const mid = (lo + hi) / 2;
-    const r = evaluateDecisionAt({ name: dec.name, params: priced(mid) }, appetiteKey, monthIso);
+    const r = evaluateDecisionAt({ name: dec.name, scenarioId: dec.scenarioId, _noSync: true, params: priced(mid) }, appetiteKey, monthIso);
     if (r && r.ok) { bestOk = mid; lo = mid; } else { hi = mid; }
   }
   return Math.floor(bestOk / 25000) * 25000;
 }
 
+// Largest price at YOUR down payment (in rupees) and loan terms that passes every test, and the
+// EMI that comes with it (v2026.12.03.07). Each test box shows its own ceiling; this is the one
+// that binds. If even no loan fails (e.g. cash cover after down payments), says so: the EMI is
+// then not what stops you.
+function findMaxAtYourDown(dec, appetiteKey, monthIso) {
+  _dcSyncFromScenario(dec);
+  const p = dec.params || {};
+  const down = _dcDown(p), rate = Number(p.loanRate) || 0, yrs = Number(p.loanYears) || 0;
+  const probe = c => ({ name: dec.name, scenarioId: dec.scenarioId, _noSync: true, params: Object.assign({}, p, { cost: c, downMode: 'amt', downAmount: down }) });
+  const evalAt = c => evaluateDecisionAt(probe(c), appetiteKey, monthIso);
+  const firstFail = r => {
+    const ks = Object.keys(r.worst || {}).filter(k => !r.worst[k].pass);
+    if (!ks.length) return null;
+    ks.sort((a, b) => r.worst[a].slack - r.worst[b].slack);
+    return { test: ks[0], iso: r.worst[ks[0]].iso, short: -r.worst[ks[0]].slack };
+  };
+  const r0 = evalAt(down);
+  if (!r0 || !r0.ok) return { none: true, down, failAtZero: r0 ? firstFail(r0) : null };
+  let lo = down, hi = down + Math.max(((Number(p.cost) || 0) - down) * 4, 2000000);
+  if (evalAt(hi).ok) hi = hi * 3;
+  for (let it = 0; it < 24 && hi - lo > 1000; it++) {
+    const mid = (lo + hi) / 2;
+    if (evalAt(mid).ok) lo = mid; else hi = mid;
+  }
+  const maxCost = Math.floor(lo / 1000) * 1000;
+  const binding = firstFail(evalAt(maxCost + 5000));
+  return { none: false, down, maxCost, loan: maxCost - down, maxEmi: computeEMI(maxCost - down, rate, yrs), rate, yrs, binding };
+}
+let _dcLimNote = null;   // the binding limit, for the test boxes
+
 /* Horizon net worth without the purchase — the counterfactual. One run. */
-function decisionBaseline() {
-  const r = runProjection({ scenarios: _dcBackdrop() });
+function decisionBaseline(excludeId) {
+  // "Without it" must leave out the question's own scenario (switched on, previewed or in the
+  // plan, with the EMI committing created), or the comparison shows no difference at all.
+  const keep = state.emis;
+  if (excludeId) state.emis = (state.emis || []).filter(e => !(e && e.fromScenario === excludeId));
+  let r;
+  try { r = runProjection({ scenarios: _dcBackdrop(excludeId), excludeScenarioIds: excludeId ? [excludeId] : [] }); }
+  finally { state.emis = keep; }
   return { nw: r.netWorth[r.netWorth.length - 1], label: r.labels[r.labels.length - 1] };
 }
 
@@ -12867,15 +12903,18 @@ function _dcTestBlock(k, w, A, at) {
     rule = `Your EMI should stay within ${Math.round(A.salaryCap*100)}% of what you earn that month.`;
     body = line('Take-home that month', _dcM(w.income), {bold:true})
          + (w.p2 ? line('you', _dcM(w.p1), {sub:true,tight:true}) + line('partner', _dcM(w.p2), {sub:true,tight:true}) : '')
-         + line('Ceiling at ' + Math.round(A.salaryCap*100) + '%', _dcM(A.salaryCap * w.income))
+         + line('Ceiling for this test only (' + Math.round(A.salaryCap*100) + '%)', _dcM(A.salaryCap * w.income))
          + line('This EMI', '− ' + _dcM(at.emi))
          + line(pass?'Room to spare':'Over by', _dcM(Math.abs(w.slack)), {rule:true,bold:true,col:pass?'var(--accent-bright)':'var(--red)'});
   } else if (k === 'emiVsSurplus') {
     rule = `Your EMI should take no more than ${Math.round(A.surplusCap*100)}% of that month's spare cash: regular income minus household spending, committed costs and other EMIs (before SIPs, and leaving out one-offs). Your SIPs are protected by the money-left-over test instead.`;
     body = line('Spare each month before this EMI', _dcM(w.preEmi), {bold:true})
-         + line('Ceiling at ' + Math.round(A.surplusCap*100) + '%', _dcM(A.surplusCap * w.preEmi))
+         + line('Ceiling for this test only (' + Math.round(A.surplusCap*100) + '%)', _dcM(A.surplusCap * w.preEmi))
          + line('This EMI', '− ' + _dcM(at.emi))
-         + line(pass?'Room to spare':'Over by', _dcM(Math.abs(w.slack)), {rule:true,bold:true,col:pass?'var(--accent-bright)':'var(--red)'});
+         + line(pass?'Room to spare':'Over by', _dcM(Math.abs(w.slack)), {rule:true,bold:true,col:pass?'var(--accent-bright)':'var(--red)'})
+         + ((_dcLimNote && !_dcLimNote.none && _dcLimNote.binding && _dcLimNote.binding.test !== 'emiVsSurplus')
+            ? `<div style="font-size:11.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">Every test together limits this EMI to <strong>${_dcM(_dcLimNote.maxEmi)}</strong>, set by ${DC_LABEL[_dcLimNote.binding.test].toLowerCase()} in ${escapeHtml(_dcLimNote.binding.iso)}${_dcLimNote.binding.test === 'buffer' ? ' (which keeps your SIPs funded)' : ''}.</div>`
+            : (_dcLimNote && _dcLimNote.none ? `<div style="font-size:11.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">This ceiling is for this test only; another test fails even with no loan (see "Your limit" above).</div>` : ''));
   } else if (k === 'buffer') {
     rule = `After absolutely everything — bills, existing loans, investments and this new EMI — at least ${_dcM(A.minBuffer)} should still be left that month.`;
     body = line('Left over after everything', _dcM(w.surplus), {bold:true})
@@ -12921,7 +12960,7 @@ function _scLinkedQuestion(sc) { return (state.decisions || []).find(d => d.scen
 function _scInvestChange(sc) { return sc && sc.type === 'revise' ? ((sc.params || {}).changes || []).find(c => c && c.target === 'invest') : null; }
 function _scAskable(sc) { return !!sc && (sc.type === 'house' || !!_scInvestChange(sc)); }
 function _dcSyncFromScenario(d) {
-  if (!d || !d.scenarioId) return;
+  if (!d || !d.scenarioId || d._noSync) return;   // a probe carries its own test inputs
   const sc = (state.scenarios || []).find(x => x.id === d.scenarioId);
   if (!sc || sc.type !== 'house') return;
   _DC_PURCHASE_FIELDS.forEach(k => { if (sc.params && sc.params[k] !== undefined) d.params[k] = sc.params[k]; });
@@ -12981,32 +13020,38 @@ function _dcBuildDetail(d) {
   const earliest = atAsked.ok ? { found:true, iso:p.month, result:atAsked, timeline:[{iso:p.month,label:atAsked.labels[atAsked.idx],ok:true,binding:atAsked.binding}] }
                               : findEarliestFeasible(d, appetite, p.month);
   const maxNow = findMaxAffordable(d, appetite, p.month);
-  const base = decisionBaseline();
+  const lim = findMaxAtYourDown(d, appetite, p.month);
+  _dcLimNote = lim;
+  const base = decisionBaseline(d.scenarioId);
   const askedLabel = atAsked.labels[atAsked.idx];
 
   // ---------- headline
+  // One maximum price on the panel: at your down payment (the limit card), unless no loan works
+  // at all, when the search that scales the down payment with the price is the useful hint.
+  const _priceOk = !lim.none ? lim.maxCost : maxNow;
+  const _priceTxt = !lim.none ? _dcM(lim.maxCost) + ' at your ' + _dcM(lim.down) + ' down' : _dcM(maxNow) + ' (with the down payment scaled to the price)';
   let hCol, hTitle, hBody;
   if (atAsked.ok) {
     hCol = 'var(--accent-bright)';
     hTitle = 'Yes — this holds from ' + askedLabel;
     hBody = 'All four tests clear across the full ' + (Number(p.loanYears)||0) + '-year tenure, including the tightest month. '
           + 'Your nearest limit is ' + DC_LABEL[atAsked.binding].toLowerCase() + ', with ' + _dcM(Math.abs(atAsked.worst[atAsked.binding].slack))
-          + ' to spare. At this month you could go up to about <strong>' + _dcM(maxNow) + '</strong> and still clear the same bar.';
+          + ' to spare. At this month you could go up to about <strong>' + _priceTxt + '</strong> and still clear the same bar.';
   } else if (earliest.found) {
     const lbl = earliest.result.labels[earliest.result.idx];
     hCol = '#C9A84C';
     hTitle = 'Not in ' + askedLabel + ' — but yes from ' + lbl;
     hBody = 'At ' + askedLabel + ' the blocker is <strong>' + DC_LABEL[atAsked.binding].toLowerCase() + '</strong>, short by '
           + _dcM(Math.abs(atAsked.worst[atAsked.binding].slack)) + '. Waiting until ' + lbl + ' clears every test. '
-          + (maxNow > 0
-              ? 'If you would rather not wait, about <strong>' + _dcM(maxNow) + '</strong> works in ' + askedLabel + '.'
+          + (_priceOk > 0
+              ? 'If you would rather not wait, about <strong>' + _priceTxt + '</strong> works in ' + askedLabel + '.'
               : _dcNoPriceWorks(atAsked, askedLabel));
   } else {
     hCol = 'var(--red)';
     hTitle = 'Not at this price, within the next ' + Math.round((earliest.scannedMonths||96)/12) + ' years';
     hBody = 'Every month tested is blocked, most persistently by <strong>' + DC_LABEL[atAsked.binding].toLowerCase() + '</strong>. '
-          + (maxNow > 0
-              ? 'At ' + askedLabel + ' a budget of roughly <strong>' + _dcM(maxNow) + '</strong> would change the answer — as would a bigger down payment, a longer tenure, or clearing an existing commitment first.'
+          + (_priceOk > 0
+              ? 'At ' + askedLabel + ' a budget of roughly <strong>' + _priceTxt + '</strong> would change the answer — as would a bigger down payment, a longer tenure, or clearing an existing commitment first.'
               : _dcNoPriceWorks(atAsked, askedLabel));
   }
 
@@ -13014,6 +13059,27 @@ function _dcBuildDetail(d) {
     <div style="font-family:'Fraunces',serif;font-size:19px;color:${hCol};margin-bottom:7px;line-height:1.3;">${hTitle}</div>
     <div style="font-size:13px;color:var(--ink-muted);line-height:1.7;">${hBody}</div>
   </div>`;
+
+  // ---------- the limit that binds (v2026.12.03.07)
+  {
+    const emiNow = _dcEmi(p);
+    const appName = (DECISION_APPETITES[appetite] && DECISION_APPETITES[appetite].name) || appetite;
+    let limBody;
+    if (lim.none) {
+      const f = lim.failAtZero;
+      limBody = `No EMI works in ${escapeHtml(askedLabel)} at ${escapeHtml(appName)}: even with no loan at all (only your ${_dcM(lim.down)} down payment), `
+              + (f ? `<strong>${DC_LABEL[f.test].toLowerCase()}</strong> fails in ${escapeHtml(f.iso)}, short by ${_dcM(f.short)}` : 'a test fails')
+              + `. So the EMI is not what stops you here.`;
+    } else {
+      const b = lim.binding;
+      const why = b ? ` It is set by <strong>${DC_LABEL[b.test].toLowerCase()}</strong> in ${escapeHtml(b.iso)}${b.test === 'buffer' ? ', the test that keeps every planned SIP funded' : ''}.` : '';
+      limBody = `<div style="display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:2px 0;"><span>Largest EMI that passes every test</span><strong>${_dcM(lim.maxEmi)}</strong></div>`
+              + `<div style="display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:2px 0;"><span>Largest price at your ${_dcM(lim.down)} down, ${lim.yrs} yr @ ${(lim.rate * 100).toFixed(2)}%</span><strong>${_dcM(lim.maxCost)}</strong></div>`
+              + `<div style="display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:2px 0;"><span>This EMI</span><span>${_dcM(emiNow)} · ${emiNow <= lim.maxEmi ? _dcM(lim.maxEmi - emiNow) + ' below the limit' : _dcM(emiNow - lim.maxEmi) + ' over'}</span></div>`
+              + `<div style="font-size:11.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">Each test below shows its own ceiling; this is the one that binds.${why}</div>`;
+    }
+    html += `<div class="card" style="margin-bottom:16px;"><div class="card-head">Your limit in ${escapeHtml(askedLabel)} · ${escapeHtml(appName)}</div>${limBody}</div>`;
+  }
 
   // ---------- the four tests
   html += `<div class="card" style="margin-bottom:16px;"><div class="card-head">Why — the four tests · ${A.name} · buying in ${askedLabel}</div>
