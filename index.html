@@ -2405,7 +2405,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.05';
+const APP_VERSION = '2026.12.03.06';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -8861,7 +8861,11 @@ function renderBudget() {
   document.getElementById('budgetEnd').value   = end;
   // Auto-extend if needed
   const projEnd = end > state.horizonEnd ? end : state.horizonEnd;
-  const p = runProjection({ horizonStart: start, horizonEnd: projEnd, scenarios: activeScenariosForRender() });
+  // Project from the plan's start (or the window start if earlier) and show the chosen months,
+  // so a scenario that began before the first visible month is still counted (v2026.12.03.06:
+  // starting the projection at the window dropped purchases and children started earlier).
+  const _projStart = (state.horizonStart && state.horizonStart < start) ? state.horizonStart : start;
+  const p = runProjection({ horizonStart: _projStart, horizonEnd: projEnd, scenarios: activeScenariosForRender() });
   // Truncate to user's selected window if projection went further
   const startIdx = p.isos.indexOf(start);
   const endIdx = p.isos.indexOf(end);
@@ -9447,6 +9451,7 @@ function renderBudget() {
   // go into the inflows section; expense rows (kind: 'expense' or 'expenseReduction') go into outflows.
   const scenarioIncomeRows = [];
   const scenarioExpenseRows = [];
+  const scenarioBalanceRows = [];   // asset values and loans still owed (shown in their own block)
   (p.scenarioBreakdowns || []).forEach(sb => {
     const _sc = (state.scenarios || []).find(x => x.id === sb.scenarioId);
     sb.rows.forEach(r => {
@@ -9458,6 +9463,9 @@ function renderBudget() {
       if (r.kind === 'contribution') {
         // Contribution revisions move money to investments, not out of the household: showing
         // them as an expense row would not reconcile with the expense total.
+      } else if (r.kind === 'asset' || r.kind === 'liability') {
+        // What a purchase is worth and what is still owed on it: Net Worth items, not spending.
+        scenarioBalanceRows.push(item);
       } else if (r.kind === 'income' || r.kind === 'incomeReduction') {
         scenarioIncomeRows.push(item);
       } else {
@@ -9533,46 +9541,16 @@ function renderBudget() {
     return (surplus[idxInWindow] || 0) - investOut;
   }
 
-  const _eomSavingsChain = new Array(n).fill(0);
-  let _eomRunning = null;
-  // Monthly cash interest rate (4% p.a. compounded monthly), same as the engine's savings math.
+  // Cash at month end: the ONE shared chain (projectSavingsChain), also read by Dashboard, Net
+  // Worth and Decisions, sliced to the visible months (v2026.12.03.06). The sheet used to run its
+  // own copy that started each window from the previous VISIBLE month, so a window starting in a
+  // future month began from Rs 0.
   const _cashRateMonthly = Math.pow(1 + (Number(state.cashRate) || 0.04), 1 / 12) - 1;
-  for (let i = 0; i < n; i++) {
-    const ym = isos[sliceFrom + i];
-    if (_isPast(i)) {
-      _eomSavingsChain[i] = _savingsAtEndOfMonth(ym);
-      _eomRunning = _eomSavingsChain[i];
-    } else if (_isCurrent(i)) {
-      // ---- CURRENT MONTH: live-anchored EOM savings (v2026.05.05.15) ----
-      // Was: prev x (1 + mRate) + planned residue. That ignored the live savings balance,
-      // and because the prior month's chain value was itself seeded from that month's PLANNED
-      // close rather than its ACTUAL close, the drift rode forward — a live balance of
-      // Rs 8,44,600 displayed a Rs 7,92,397 close. A projected close BELOW the money already
-      // in the account is nonsense to read.
-      //
-      // Now: the live savings balance already embeds everything that has happened this month
-      // (salary credited, transfers done, every logged expense and investment contribution).
-      // The only thing it does NOT yet reflect is the month-end credit-card settlement:
-      //
-      //   EOM savings = live savings - max(0, CC outstanding - max(0, salary balance))
-      //
-      // Salary is a transit account that zeroes at month end, so it pays the card down first
-      // and savings funds only the shortfall. Because this derives from the live balance,
-      // every further expense logged before month end lowers it automatically.
-      // Current month: one shared implementation, also used by projectSavingsChain so the
-      // Dashboard and Net Worth pages cannot drift away from this sheet again.
-      const _shared = (typeof sharedCurrentMonthClose === 'function') ? sharedCurrentMonthClose(p) : null;
-      _eomSavingsChain[i] = (_shared != null && isFinite(_shared)) ? _shared : (_eomRunning || 0);
-      _eomRunning = _eomSavingsChain[i];
-    } else {
-      const prev = _eomRunning !== null ? _eomRunning : (_eomSavingsChain[i - 1] || 0);
-      _eomSavingsChain[i] = prev * (1 + _cashRateMonthly) + _plannedTargetForFuture(i, ym);
-      _eomRunning = _eomSavingsChain[i];
-    }
-  }
+  const _fullChain = projectSavingsChain(p);
+  const _eomSavingsChain = new Array(n).fill(0).map((_, i) => _fullChain[sliceFrom + i] || 0);
 
   for (let i = 0; i < n; i++) {
-    const ym = isos[sliceFrom + i];
+    const ym = isos[i];
     const prevYM = _prevMonthYM(ym);
     if (_isPast(i)) {
       // Start of past month X = end of month (X-1)
@@ -9611,7 +9589,7 @@ function renderBudget() {
     (state.transactions || []).forEach(tx => {
       if (tx.type !== 'adjustment' || tx.accountId !== accId || !tx.date) return;
       const ym = tx.date.slice(0, 7);
-      const idxInWindow = isos.slice(sliceFrom, sliceTo).indexOf(ym);
+      const idxInWindow = isos.indexOf(ym);
       if (idxInWindow < 0) return;
       const sign = tx.direction === 'subtract' ? -1 : 1;
       const amt = Number(tx.amount) || 0;
@@ -9915,7 +9893,7 @@ function renderBudget() {
     const slice = (p.contribPerMonth[k] || []).slice(sliceFrom, sliceTo);
     // Check if any actual contributions exist in the visible window for this investment
     let hasActuals = false;
-    for (let i = sliceFrom; i < sliceTo && !hasActuals; i++) {
+    for (let i = 0; i < isos.length && !hasActuals; i++) {
       const ym = isos[i];
       if (investActualByMonth[ym] && investActualByMonth[ym][inv.id]) hasActuals = true;
     }
@@ -10132,7 +10110,7 @@ function renderBudget() {
   //   (positive when engine was too optimistic — overlay says we actually spent more)
   // cumGap[i] = sum of overlaySurplusGap[0..i] for current+future months
   // adjustedCash[i] = engineRawCash[i] - netDelta - cumGap[i]
-  const overlaySurplusGap = isos.slice(sliceFrom, sliceTo).map((ym, i) => {
+  const overlaySurplusGap = isos.map((ym, i) => {
     if (!_isCurrent(i) && !_isFuture(i)) return 0; // past months handled by reverse-walk
     return (p.surplus[sliceFrom + i] || 0) - (surplus[i] || 0);
   });
@@ -10173,7 +10151,8 @@ function renderBudget() {
     `<tr class="section-head"><th colspan="${colspan}">Cash at end of month <span style="color:var(--ink-muted);font-size:11px;font-style:italic;">— savings + salary account</span>${_futureNote}</th></tr>` +
     `<tr class="subtotal pj-click" data-pj-ledger="savings" title="See every movement"><th><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-right:8px;"></span>Cash (end of month)</th>${cells(cashBalanceVals)}</tr>` +
     `<tr class="pj-click" data-pj-ledger="${escapeHtml(_cardAccId)}" title="See the card's entries"><th>Pending card dues <span style="font-size:10.5px;color:var(--ink-muted);font-style:italic;">a debt until you pay it</span></th>${cells(_cardVals)}</tr>` +
-    `<tr class="subtotal"><th>Cash after card dues</th>${cells(cashBalanceVals.map((v, k) => v + (_cardVals[k] || 0)))}</tr>`;
+    `<tr class="subtotal"><th>Cash after card dues</th>${cells(cashBalanceVals.map((v, k) => v + (_cardVals[k] || 0)))}</tr>` +
+    (scenarioBalanceRows.length ? `<tr class="section-head"><th colspan="${colspan}">Assets &amp; loans from scenarios <span style="color:var(--ink-muted);font-size:11px;font-style:italic;">counted in Net Worth, not in expenses</span></th></tr>` + scenarioBalanceRows.map(scRowHtml).join('') : '');
 
   // Clear the now-unused transfers section (legacy from prior design).
   const transfersAnchor = document.getElementById('budgetTransfers');
@@ -12402,7 +12381,11 @@ function _evaluateDecisionAtRaw(dec, appetiteKey, monthIso) {
     const lump    = oneOffs[i] || 0;
     const income  = withD.totalIncome[i] || 0;
     const surplus = _dcLeftOverAt(withD, i, oneOffs);   // recurring, net of this EMI and of all SIPs
-    const preEmi  = surplus + emi;                      // spare cash before servicing it
+    // Spare cash before this EMI (v2026.12.03.06): regular income minus household spending,
+    // committed costs and other EMIs; one-offs left out; SIPs NOT subtracted (investing is a
+    // choice you can adjust). SIPs are protected by the buffer test below instead: money left
+    // over after this EMI AND every planned SIP must stay above the minimum.
+    const preEmi  = surplus + emi + _dcContribAt(withD, i);
     const outflow = Math.max(0, (withD.totalExpense[i] || 0) - lump);
     const floor   = A.floorMonths * outflow;
     const cash    = liquid[i] || 0;
@@ -12888,7 +12871,7 @@ function _dcTestBlock(k, w, A, at) {
          + line('This EMI', '− ' + _dcM(at.emi))
          + line(pass?'Room to spare':'Over by', _dcM(Math.abs(w.slack)), {rule:true,bold:true,col:pass?'var(--accent-bright)':'var(--red)'});
   } else if (k === 'emiVsSurplus') {
-    rule = `Your EMI should take no more than ${Math.round(A.surplusCap*100)}% of the spare cash you have that month, so one payment never swallows everything left over.`;
+    rule = `Your EMI should take no more than ${Math.round(A.surplusCap*100)}% of that month's spare cash: regular income minus household spending, committed costs and other EMIs (before SIPs, and leaving out one-offs). Your SIPs are protected by the money-left-over test instead.`;
     body = line('Spare each month before this EMI', _dcM(w.preEmi), {bold:true})
          + line('Ceiling at ' + Math.round(A.surplusCap*100) + '%', _dcM(A.surplusCap * w.preEmi))
          + line('This EMI', '− ' + _dcM(at.emi))
