@@ -2406,7 +2406,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.12';
+const APP_VERSION = '2026.12.03.13';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -5746,23 +5746,40 @@ function _invRateEff(inv) {
   return r;
 }
 function _cashRateEff() { return Math.max(0, Number(state.cashRate) || 0.04) * (1 - TAX_SLAB_EFF); }
-// Tax due if every investment taxed on sale were sold at month idx of projection p.
+// Tax due if every investment taxed on sale were sold at month idx of projection p, per
+// investment (v2026.12.03.13). Equity gains share the household Rs 2.5 lakh exemption in
+// proportion to their gains, so the items add up exactly to the total. Interest-paying ones are
+// taxed every year (already in their growth), so selling adds nothing; SGB gains are tax-free
+// at maturity; tax-free ones owe nothing.
 function _taxIfSoldAt(p, idx) {
   if (!p || !(p.isos || [])[idx] || p.isos[idx] < _nowYMkey()) return null;
   const i0 = Math.max(0, p.isos.indexOf(_nowYMkey()));
+  const items = {};
   let eqGain = 0, goldGain = 0;
   (p.investments || []).forEach(inv => {
-    const t = _invTaxType(inv); if (t !== 'equity' && t !== 'gold') return;
-    const k = inv.id + '_' + inv.name, val = (p.bal[k] || [])[idx] || 0;
-    const src = (state.investments || []).find(x => x.id === inv.id && x.name === inv.name) || inv;
-    // Cost today = what you entered as invested so far; blank = today's value (no past gain taxed).
-    let cost = Number(src.investedSoFar) > 0 ? Number(src.investedSoFar) : ((p.bal[k] || [])[i0] || 0);
-    for (let i = i0 + 1; i <= idx; i++) cost += ((p.contribPerMonth || {})[k] || [])[i] || 0;
-    const g = Math.max(0, val - cost);
-    if (t === 'equity') eqGain += g; else goldGain += g;
+    const t = _invTaxType(inv), k = inv.id + '_' + inv.name, val = (p.bal[k] || [])[idx] || 0;
+    const it = { type: t, value: val, gain: 0, tax: 0 };
+    if (t === 'equity' || t === 'gold') {
+      const src = (state.investments || []).find(x => x.id === inv.id && x.name === inv.name) || inv;
+      let cost = Number(src.investedSoFar) > 0 ? Number(src.investedSoFar) : ((p.bal[k] || [])[i0] || 0);
+      for (let i = i0 + 1; i <= idx; i++) cost += ((p.contribPerMonth || {})[k] || [])[i] || 0;
+      it.cost = cost; it.gain = Math.max(0, val - cost);
+      if (t === 'equity') eqGain += it.gain; else { goldGain += it.gain; it.tax = it.gain * TAX_LTCG_EFF; }
+    }
+    items[k] = it;
   });
-  const tax = Math.max(0, eqGain - EQUITY_LTCG_EXEMPT_HOUSEHOLD) * TAX_LTCG_EFF + goldGain * TAX_LTCG_EFF;
-  return { tax, eqGain, goldGain };
+  const taxableShare = eqGain > EQUITY_LTCG_EXEMPT_HOUSEHOLD ? (eqGain - EQUITY_LTCG_EXEMPT_HOUSEHOLD) / eqGain : 0;
+  Object.values(items).forEach(it => { if (it.type === 'equity') it.tax = it.gain * taxableShare * TAX_LTCG_EFF; });
+  const tax = Object.values(items).reduce((t, it) => t + it.tax, 0);
+  const note = it => {
+    if (!it) return '';
+    if (it.type === 'equity') return it.gain <= 0.5 ? 'tax if sold: none (no gain over what you invested)' : it.tax <= 0.5 ? `tax if sold: none (gain ${fmtMoney(it.gain, true)} within the exemption)` : `tax if sold ≈ ${fmtMoney(it.tax, true)} (gain ${fmtMoney(it.gain, true)}; 13% above its share of the Rs 2.5 lakh exemption)`;
+    if (it.type === 'gold') return it.gain <= 0.5 ? 'tax if sold: none (no gain over what you invested)' : `tax if sold ≈ ${fmtMoney(it.tax, true)} (13% of gain ${fmtMoney(it.gain, true)}, if held over 2 years)`;
+    if (it.type === 'slab') return 'taxed yearly at 31.2%, already in its growth; nothing extra if sold';
+    if (it.type === 'sgb') return 'gain tax-free at maturity; its 2.5% interest is taxed yearly (already in its growth)';
+    return 'tax-free';
+  };
+  return { tax, eqGain, goldGain, items, note };
 }
 
 function runProjection(overrides={}) {
@@ -8350,12 +8367,15 @@ function openNetWorthBreakdown(key) {
     <div style="font-size:12px;color:var(--ink-muted);margin-bottom:12px;line-height:1.6;">${d.note}</div>
     <div style="border:1px solid var(--line);border-radius:9px;overflow:hidden;">
       ${parts.length ? parts.map(x => `<div style="display:flex;justify-content:space-between;gap:12px;padding:10px 13px;border-bottom:1px solid var(--line);font-size:13px;">
-        <span>${escapeHtml(x.name)}</span>
+        <span>${escapeHtml(x.name)}${x.taxNote ? `<div data-nw-taxnote style="font-size:11px;color:var(--ink-muted);margin-top:2px;line-height:1.4;">${escapeHtml(x.taxNote)}</div>` : ''}</span>
         <span style="font-family:'JetBrains Mono',monospace;${x.val < 0 ? 'color:var(--red);' : ''}">${fmtMoney(x.val)}</span></div>`).join('')
         : `<div style="padding:12px 13px;font-size:13px;color:var(--ink-muted);font-style:italic;">Nothing in this category at the chosen month.</div>`}
       <div style="display:flex;justify-content:space-between;gap:12px;padding:12px 13px;font-size:14px;font-weight:600;">
         <span>Total</span><span style="font-family:'JetBrains Mono',monospace;">${fmtMoney(d.total)}</span></div>
+      ${d.taxLine ? `<div data-nw-taxline style="display:flex;justify-content:space-between;gap:12px;padding:9px 13px;border-top:1px solid var(--line);font-size:12.5px;color:var(--ink-dim);"><span>Tax if all of this were sold (approximate)</span><span style="font-family:'JetBrains Mono',monospace;">− ${fmtMoney(d.taxLine.tax)}</span></div>
+      <div style="display:flex;justify-content:space-between;gap:12px;padding:9px 13px;font-size:13px;font-weight:600;"><span>After tax</span><span style="font-family:'JetBrains Mono',monospace;">${fmtMoney(d.taxLine.after)}</span></div>` : ''}
     </div>
+    ${d.taxLine ? `<div style="margin-top:8px;font-size:11px;color:var(--ink-muted);line-height:1.5;">Only investments taxed on sale (equity funds, stocks, gold) owe tax when sold: 13% on equity gains above Rs 2.5 lakh a year (Rs 1.25 lakh each, shared in proportion to each holding's gain) and 13% on gold gains. Interest-paying ones are taxed every year, already in their growth. Enter "Amount invested so far" in Edit balances for real gains; blank means no past gain.</div>` : ''}
     ${drift > 1 ? `<div style="margin-top:10px;font-size:11.5px;color:var(--red);">The parts above come to ${fmtMoney(sum)}, which is ${fmtMoney(drift)} away from the headline. That gap is a fault worth reporting.</div>` : ''}`;
   const editBtn = document.getElementById('acctLedgerEdit');
   if (editBtn) editBtn.style.display = 'none';
@@ -10662,10 +10682,15 @@ function renderNetWorth() {
   const _debts = debtsAt(p, idx);
   const debtsAtDate = _debts.total;
   const kpiEl = document.getElementById('nwKpis');
+  // Tax if sold (v2026.12.03.13): per investment, then per card.
+  const _txNW = _taxIfSoldAt(p, idx);
+  const _txOf = inv => (_txNW && _txNW.items[inv.id + '_' + inv.name]) || null;
+  const _txLiquid = _txNW ? p.investments.filter(i => i.liquid).reduce((t, inv) => t + ((_txOf(inv) || {}).tax || 0), 0) : 0;
+  const _txIlliquid = _txNW ? p.investments.filter(i => !i.liquid).reduce((t, inv) => t + ((_txOf(inv) || {}).tax || 0), 0) : 0;
   const kpiData = [
-    { label:'Net Worth · '+valDate, val:nwAtDate, color:'gold', sub: (() => { const t = _taxIfSoldAt(p, idx); return t && t.tax > 0.5 ? 'After tax if sold: ' + fmtMoney(nwAtDate - t.tax, true) : (t ? 'After tax if sold: no tax due (gains within the exemption)' : ''); })() },
-    { label:'Liquidity', val:lqAtDate, color:'green' },
-    { label:'Non-Liquid Assets', val:nonLiquidAtDate, color:'blue' },
+    { label:'Net Worth · '+valDate, val:nwAtDate, color:'gold', sub: _txNW ? (_txNW.tax > 0.5 ? 'Tax if sold ≈ ' + fmtMoney(_txNW.tax, true) + ' · after tax ' + fmtMoney(nwAtDate - _txNW.tax, true) : 'Tax if sold: none (gains within the exemption)') : '' },
+    { label:'Liquidity', val:lqAtDate, color:'green', sub: _txNW ? 'Tax if sold ≈ ' + fmtMoney(_txLiquid, true) : '' },
+    { label:'Non-Liquid Assets', val:nonLiquidAtDate, color:'blue', sub: _txNW ? 'Tax if sold ≈ ' + fmtMoney(_txIlliquid, true) : '' },
     { label:'Debts · '+valDate, val:debtsAtDate, color:'red' }
   ];
   // Each card opens its own breakdown. A headline figure that cannot be taken apart is a
@@ -10673,12 +10698,12 @@ function renderNetWorth() {
   // started with exactly that. Components are gathered here, where they were computed, so
   // the panel reports the same arithmetic the card does rather than recreating it.
   const _nwLiquidParts = [
-    { name: 'Cash at month end (as on Projection)', val: cashAtDate },
+    { name: 'Cash at month end (as on Projection)', val: cashAtDate, taxNote: _txNW ? 'interest taxed yearly at 31.2%, already counted' : '' },
     ...(_cardAtDate ? [{ name: _cardAtDate < 0 ? 'Pending card dues' : 'Card credit', val: _cardAtDate }] : []),
-    ...p.investments.filter(i => i.liquid).map(inv => ({ name: inv.name, val: p.bal[inv.id + '_' + inv.name][idx] || 0 }))
+    ...p.investments.filter(i => i.liquid).map(inv => ({ name: inv.name, val: p.bal[inv.id + '_' + inv.name][idx] || 0, taxNote: _txNW ? _txNW.note(_txOf(inv)) : '' }))
   ];
   const _nwIlliquidParts = p.investments.filter(i => !i.liquid)
-    .map(inv => ({ name: inv.name, val: p.bal[inv.id + '_' + inv.name][idx] || 0 }));
+    .map(inv => ({ name: inv.name, val: p.bal[inv.id + '_' + inv.name][idx] || 0, taxNote: _txNW ? _txNW.note(_txOf(inv)) : '' }));
   const _nwDebtParts = [..._debts.cardsOwed, ..._debts.loans];
   const _nwScAsset = ((p.scAssetSeries || [])[idx] || 0);
   // Parts of the headline, built from the same pieces sharedNetWorthSeries adds, so they sum to
@@ -10694,10 +10719,11 @@ function renderNetWorth() {
   ];
   window._nwBreakdowns = {
     total:    { title: 'Net worth · ' + valDate, parts: _nwTotalParts, total: nwAtDate,
-                note: 'Everything owned, less everything owed, at the chosen month.' },
-    liquid:   { title: 'Liquidity · ' + valDate, parts: _nwLiquidParts, total: lqAtDate,
+                note: 'Everything owned, less everything owed, at the chosen month.',
+                taxLine: _txNW ? { tax: _txNW.tax, after: nwAtDate - _txNW.tax } : null },
+    liquid:   { title: 'Liquidity · ' + valDate, parts: _nwLiquidParts, total: lqAtDate, taxLine: _txNW ? { tax: _txLiquid, after: lqAtDate - _txLiquid } : null,
                 note: 'Money reachable within days: cash plus anything marked liquid in Edit balances. Property and locked instruments are excluded by design.' },
-    illiquid: { title: 'Non-liquid assets · ' + valDate, parts: _nwIlliquidParts, total: nonLiquidAtDate,
+    illiquid: { title: 'Non-liquid assets · ' + valDate, parts: _nwIlliquidParts, total: nonLiquidAtDate, taxLine: _txNW ? { tax: _txIlliquid, after: nonLiquidAtDate - _txIlliquid } : null,
                 note: 'Instruments NOT marked liquid. Real, but not available at short notice.' },
     debts:    { title: 'Debts · ' + valDate, parts: _nwDebtParts, total: debtsAtDate,
                 note: 'Card balances you owe, plus every EMI still to pay on each loan after this month\'s EMI (your EMIs and any loan in an active scenario). A loan that has not started yet is not counted. A card in credit is owed to you, so it is not a debt.' }
