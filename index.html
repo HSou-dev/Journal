@@ -2292,6 +2292,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
         <div class="tx-modal-body">
           <div style="font-size:12px;color:var(--ink-muted);line-height:1.6;margin-bottom:10px;">When a loan closes, the total interest, and how a prepayment or a higher EMI speeds it up. With one of your loans loaded, “Apply to projection” updates its plan.</div>
           <div id="emiCalcBody"></div>
+          <div id="emiPrepayBox" style="margin-top:14px;"></div>
         </div>
       </div>
     </div>
@@ -2405,7 +2406,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.10';
+const APP_VERSION = '2026.12.03.12';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -2751,6 +2752,10 @@ function migrateState(s) {
     // did not follow the ages actually stored, so a band named 0–3 could cover age 0 only. Once:
     // each band's ages are set to the range in its name (0–3 -> ages 0–2, i.e. maxAge 3), and the
     // name becomes a plain stage note. Amounts are untouched.
+    if (!s._invTaxMigrated) {
+      (s.investments || []).forEach(inv => { if (inv && !inv.taxType) inv.taxType = _guessInvTaxType(inv); });
+      s._invTaxMigrated = true;
+    }
     if (!s._kidBandsMigrated) {
       (s.scenarios || []).forEach(sc => {
         if (!sc || sc.type !== 'kid' || !sc.params || !Array.isArray(sc.params.ageBands)) return;
@@ -4374,6 +4379,12 @@ function addInvestmentRow(data={}) {
   const refreshBadge = () => { tlBtn.classList.toggle('has-events', (row._events||[]).length > 0); };
   refreshBadge();
   tlBtn.addEventListener('click', (e) => { e.stopPropagation(); _editRowMenu(tlBtn, 'investment', row, refreshBadge); });
+  { const tl = document.createElement('div'); tl.className = 'inv-tax-line';
+    tl.style.cssText = 'grid-column:1 / -1;display:flex;gap:10px;flex-wrap:wrap;align-items:end;font-size:11.5px;color:var(--ink-muted);';
+    const tt = data.taxType || _guessInvTaxType(data);
+    tl.innerHTML = `<label style="flex:1 1 220px;">Taxed as<br><select data-field="taxType" style="width:100%;padding:4px 6px;">${INV_TAX_TYPES.map(([v, l]) => `<option value="${v}" ${v === tt ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`
+      + `<label style="flex:0 1 180px;">Amount invested so far <span class="opt">optional</span><br><input type="number" data-field="investedSoFar" min="0" step="any" value="${Number(data.investedSoFar) > 0 ? data.investedSoFar : ''}" placeholder="for tax on gains" style="width:100%;padding:4px 6px;" /></label>`;
+    row.appendChild(tl); }
   { const vn = _investmentValueNow(data); if (vn != null) { const d = document.createElement('div'); d.className = 'inv-valnow'; d.style.cssText = 'grid-column:1 / -1;font-size:11.5px;color:var(--ink-muted);margin-top:-4px;'; d.textContent = 'Value now: ' + fmtMoney(vn); row.appendChild(d); } }
   setTimeout(() => { if (typeof _refreshInstrumentRowClosed === 'function') _refreshInstrumentRowClosed(row, 'investment'); }, 0);
   const del = document.createElement('button');
@@ -4779,7 +4790,11 @@ function readInvestments() {
       usedIds.add(id);
       // Lifecycle events are stored on the row element (edited via the timeline panel).
       const events = Array.isArray(row._events) ? row._events : [];
-      result.push({ id, name, balance, monthlyContribution, rate, liquid, compoundsMonthly, color: tmpl.color, events });
+      const taxType = (row.querySelector('[data-field="taxType"]') || {}).value || _guessInvTaxType({ name, id });
+      const _isf = Number((row.querySelector('[data-field="investedSoFar"]') || {}).value) || 0;
+      const _inv = { id, name, balance, monthlyContribution, rate, liquid, compoundsMonthly, color: tmpl.color, events, taxType };
+      if (_isf > 0) _inv.investedSoFar = _isf;
+      result.push(_inv);
     }
   });
   return result;
@@ -5054,7 +5069,7 @@ function renderRatesPanel(c, opts) {
   // Cash rate
   const cashRow = document.createElement('div');
   cashRow.className = 'rate-row';
-  cashRow.innerHTML = `<div><div class="rate-name"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-right:6px;"></span>Cash accounts <span style="font-size:11px;color:var(--ink-muted);font-style:italic;">— Salary, Savings, etc.</span></div><div class="rate-note">applies to all asset accounts</div></div><div class="rate-input-wrap"><input type="number" step="0.25" min="0" max="50" value="${((state.cashRate || 0.04) * 100).toFixed(2)}" data-rate-key="cash" /><span>% p.a.</span></div>`;
+  cashRow.innerHTML = `<div><div class="rate-name"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-right:6px;"></span>Cash accounts <span style="font-size:11px;color:var(--ink-muted);font-style:italic;">— Salary, Savings, etc.</span></div><div class="rate-note">applies to all asset accounts · after tax at 31.2%: ${(_cashRateEff()*100).toFixed(2)}%</div></div><div class="rate-input-wrap"><input type="number" step="0.25" min="0" max="50" value="${((state.cashRate || 0.04) * 100).toFixed(2)}" data-rate-key="cash" /><span>% p.a.</span></div>`;
   c.appendChild(cashRow);
 
   // Grow contributions toggle
@@ -5703,6 +5718,53 @@ function _growthAnchorYM(fallback) {
   return (state && /^\d{4}-\d{2}$/.test(state.horizonStart || '')) ? state.horizonStart : fallback;
 }
 
+// ---- Tax on investment returns (v2026.12.03.12) -------------------------------------------
+// Both earners are in the 30% slab, new regime (no 80TTA on savings interest). Salaries are
+// entered after TDS, so only investment returns are taxed here. Two kinds:
+//  - taxed every year (interest: FDs, bonds, savings): the growth rate itself is reduced;
+//  - taxed only when sold (equity funds, stocks, gold): balances grow as on your statement and
+//    the tax "if sold today" is estimated separately (Net Worth tile).
+const TAX_SLAB_EFF = 0.312;                 // 30% + 4% cess
+const TAX_LTCG_EFF = 0.13;                  // 12.5% + 4% cess (equity >12m, listed bonds >12m, gold >24m)
+const EQUITY_LTCG_EXEMPT_HOUSEHOLD = 250000; // Rs 1.25 lakh each, both of you
+const SGB_COUPON = 0.025;                   // Sovereign Gold Bond interest, taxed at slab
+const INV_TAX_TYPES = [['equity', 'Equity (tax on sale, 13% above the exemption)'], ['slab', 'Interest, taxed yearly (31.2%)'], ['sgb', 'Sovereign Gold Bond (2.5% interest taxed; gain tax-free at maturity)'], ['gold', 'Gold (tax on sale, 13%)'], ['exempt', 'Tax-free (PPF, EPF, tax-free bonds)']];
+function _guessInvTaxType(inv) {
+  const n = String((inv && inv.name) || '').toLowerCase() + ' ' + String((inv && inv.id) || '').toLowerCase();
+  if (/gold bond|sgb|sovereign/.test(n)) return 'sgb';
+  if (/gold/.test(n)) return 'gold';
+  if (/ppf|epf|vpf|tax.?free/.test(n)) return 'exempt';
+  if (/mutual|equity|stock|share|index|elss|etf|nifty|sensex|mf\b/.test(n)) return 'equity';
+  return 'slab';
+}
+function _invTaxType(inv) { return (inv && inv.taxType) || _guessInvTaxType(inv); }
+// The yearly growth rate after any tax that is due every year.
+function _invRateEff(inv) {
+  const r = Math.max(0, Number(inv && inv.rate) || 0), t = _invTaxType(inv);
+  if (t === 'slab') return r * (1 - TAX_SLAB_EFF);
+  if (t === 'sgb') return Math.max(0, r - SGB_COUPON * TAX_SLAB_EFF);
+  return r;
+}
+function _cashRateEff() { return Math.max(0, Number(state.cashRate) || 0.04) * (1 - TAX_SLAB_EFF); }
+// Tax due if every investment taxed on sale were sold at month idx of projection p.
+function _taxIfSoldAt(p, idx) {
+  if (!p || !(p.isos || [])[idx] || p.isos[idx] < _nowYMkey()) return null;
+  const i0 = Math.max(0, p.isos.indexOf(_nowYMkey()));
+  let eqGain = 0, goldGain = 0;
+  (p.investments || []).forEach(inv => {
+    const t = _invTaxType(inv); if (t !== 'equity' && t !== 'gold') return;
+    const k = inv.id + '_' + inv.name, val = (p.bal[k] || [])[idx] || 0;
+    const src = (state.investments || []).find(x => x.id === inv.id && x.name === inv.name) || inv;
+    // Cost today = what you entered as invested so far; blank = today's value (no past gain taxed).
+    let cost = Number(src.investedSoFar) > 0 ? Number(src.investedSoFar) : ((p.bal[k] || [])[i0] || 0);
+    for (let i = i0 + 1; i <= idx; i++) cost += ((p.contribPerMonth || {})[k] || [])[i] || 0;
+    const g = Math.max(0, val - cost);
+    if (t === 'equity') eqGain += g; else goldGain += g;
+  });
+  const tax = Math.max(0, eqGain - EQUITY_LTCG_EXEMPT_HOUSEHOLD) * TAX_LTCG_EFF + goldGain * TAX_LTCG_EFF;
+  return { tax, eqGain, goldGain };
+}
+
 function runProjection(overrides={}) {
   const horizonStart = overrides.horizonStart || state.horizonStart;
   let horizonEnd = overrides.horizonEnd || state.horizonEnd;
@@ -6059,7 +6121,7 @@ function runProjection(overrides={}) {
   // Investments and their lifecycle timelines (events: setAmount/pause/resume/close), resolved
   // once over the horizon. Hoisted above the scenario overlay so a revise scenario can read the
   // same base contribution the engine uses, instead of recomputing it.
-  const investments = (state.investments||[]).filter(i => i.id !== 'savings').map(inv => ({ ...inv, rate: Math.max(0, inv.rate + rateBoost) }));
+  const investments = (state.investments||[]).filter(i => i.id !== 'savings').map(inv => ({ ...inv, rate: Math.max(0, _invRateEff(inv) + rateBoost) }));   // after yearly tax (v2026.12.03.12)
   const invTimeline = {};
   investments.forEach(inv => {
     invTimeline[inv.id + '_' + inv.name] = resolveInstrumentTimeline(inv.events, months, inv.monthlyContribution || 0);
@@ -6153,7 +6215,7 @@ function runProjection(overrides={}) {
   investments.forEach(inv => cumContrib[inv.id + '_' + inv.name] = 0);
 
   // Accounts
-  const cashRate = Math.max(0, (state.cashRate || 0.04) + rateBoost);
+  const cashRate = Math.max(0, _cashRateEff() + rateBoost);   // savings interest after tax
   const accounts = (state.accounts||[]).map(a => ({ ...a }));
   const accountBal = {};
   accounts.forEach(a => { accountBal[a.id] = []; });
@@ -6366,7 +6428,7 @@ function runProjection(overrides={}) {
     const savingsAccId = (accts.find(a => a.id === 'savings') || {}).id;
     const months = result.months || [];
     const n = months.length;
-    const cashRate = Math.max(0, (state.cashRate || 0.04));
+    const cashRate = _cashRateEff();
 
     // Anniversary month for annual interest crediting. Reuses expense bump month
     // (default April = 4) — interest hits the balance the month AFTER appraisal,
@@ -6643,7 +6705,7 @@ function runProjection(overrides={}) {
     if (hasResidualChange) {
       const savAcc = (result.accounts || []).find(a => a.id === 'savings');
       if (savAcc) {
-        const cashRate = Math.max(0, (state.cashRate || 0.04));
+        const cashRate = _cashRateEff();
         const expBumpMonth = (typeof state.expenseBumpMonth === 'number' ? state.expenseBumpMonth : 4);
         const anniversaryMonth = (expBumpMonth % 12) + 1;
         const horizonStart = result.isos[0] || state.horizonStart;
@@ -8522,7 +8584,7 @@ function projectSavingsChain(p) {
   const n = isos.length;
   const now = new Date();
   const nowYM = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
-  const cashRateMonthly = Math.pow(1 + (Number(state.cashRate) || 0.04), 1 / 12) - 1;
+  const cashRateMonthly = Math.pow(1 + _cashRateEff(), 1 / 12) - 1;
 
   const todaySavings = (() => {
     const a = (state.accounts || []).find(x => x.id === 'savings');
@@ -9235,7 +9297,7 @@ function renderBudget() {
     // Undo growth: balance at end-of-monthYM such that compounding forward + adding contribs gives todayBal.
     // Simplification: subtract total contribs first, then divide by growth factor.
     const isAnnual = !(inv && inv.compoundsMonthly === true);
-    const annualRate = Math.max(0, inv.rate || 0);
+    const annualRate = _invRateEff(inv);   // after yearly tax, as the engine grows it
     // Count months between monthYM and today
     const [my, mm] = _ymToYearMonth(monthYM);
     const monthsAhead = (_now.getFullYear() - my) * 12 + (_now.getMonth() + 1 - mm);
@@ -9545,7 +9607,7 @@ function renderBudget() {
   // Worth and Decisions, sliced to the visible months (v2026.12.03.06). The sheet used to run its
   // own copy that started each window from the previous VISIBLE month, so a window starting in a
   // future month began from Rs 0.
-  const _cashRateMonthly = Math.pow(1 + (Number(state.cashRate) || 0.04), 1 / 12) - 1;
+  const _cashRateMonthly = Math.pow(1 + _cashRateEff(), 1 / 12) - 1;
   const _fullChain = projectSavingsChain(p);
   const _eomSavingsChain = new Array(n).fill(0).map((_, i) => _fullChain[sliceFrom + i] || 0);
 
@@ -10601,7 +10663,7 @@ function renderNetWorth() {
   const debtsAtDate = _debts.total;
   const kpiEl = document.getElementById('nwKpis');
   const kpiData = [
-    { label:'Net Worth · '+valDate, val:nwAtDate, color:'gold' },
+    { label:'Net Worth · '+valDate, val:nwAtDate, color:'gold', sub: (() => { const t = _taxIfSoldAt(p, idx); return t && t.tax > 0.5 ? 'After tax if sold: ' + fmtMoney(nwAtDate - t.tax, true) : (t ? 'After tax if sold: no tax due (gains within the exemption)' : ''); })() },
     { label:'Liquidity', val:lqAtDate, color:'green' },
     { label:'Non-Liquid Assets', val:nonLiquidAtDate, color:'blue' },
     { label:'Debts · '+valDate, val:debtsAtDate, color:'red' }
@@ -10641,7 +10703,7 @@ function renderNetWorth() {
                 note: 'Card balances you owe, plus every EMI still to pay on each loan after this month\'s EMI (your EMIs and any loan in an active scenario). A loan that has not started yet is not counted. A card in credit is owed to you, so it is not a debt.' }
   };
   const _nwKeys = ['total', 'liquid', 'illiquid', 'debts'];
-  kpiEl.innerHTML = kpiData.map((k, i2) => `<div class="card kpi" data-nw-card="${_nwKeys[i2]}" style="cursor:pointer;" title="See what makes this up"><div class="card-head">${k.label}</div><div class="val ${k.color}">${fmtMoney(k.val, true)}</div><div style="font-size:10.5px;color:var(--ink-muted);margin-top:6px;">tap for the breakdown</div></div>`).join('');
+  kpiEl.innerHTML = kpiData.map((k, i2) => `<div class="card kpi" data-nw-card="${_nwKeys[i2]}" style="cursor:pointer;" title="See what makes this up"><div class="card-head">${k.label}</div><div class="val ${k.color}">${fmtMoney(k.val, true)}</div>${k.sub ? `<div data-nw-aftertax style="font-size:11px;color:var(--ink-dim);margin-top:4px;">${k.sub}</div>` : ''}<div style="font-size:10.5px;color:var(--ink-muted);margin-top:6px;">tap for the breakdown</div></div>`).join('');
   kpiEl.querySelectorAll('[data-nw-card]').forEach(el =>
     el.addEventListener('click', () => openNetWorthBreakdown(el.getAttribute('data-nw-card'))));
 
@@ -12531,12 +12593,14 @@ const DC_TAX_SLAB_EFF = 0.312, DC_LTCG_EFF = 0.13;   // 30% slab + 4% cess; 12.5
 // The pre-tax return needed to match a loan rate after tax, by how the return is taxed.
 function _dcBreakeven(loanRate, tax, years) {
   if (tax === 'exempt') return loanRate;
+  if (tax === 'stcg') return loanRate / (1 - 0.208);   // equity-taxed, held under 12 months: 20% + cess
   if (tax === 'slab') return loanRate / (1 - DC_TAX_SLAB_EFF);
   const T = Math.max(1, years || 1);
   return Math.pow(1 + (Math.pow(1 + loanRate, T) - 1) / (1 - DC_LTCG_EFF), 1 / T) - 1;
 }
 function _dcAfterTax(c, years) {
   if (c.tax === 'exempt') return c.pre;
+  if (c.tax === 'stcg') return c.pre * (1 - 0.208);
   if (c.tax === 'slab') return c.pre * (1 - DC_TAX_SLAB_EFF);
   const T = Math.max(1, years || 1);          // gain taxed once, at the end
   const gain = Math.pow(1 + c.pre, T) - 1;
@@ -12552,7 +12616,7 @@ function dcDownPaymentOptions(dec, appetiteKey, monthIso) {
   if (!(cost > 0) || !(yrs > 0)) return null;
   // Your own instrument, if entered: its pre-tax return and how it is taxed. Without one, money
   // not put down stays in savings at your cash rate (no uplift).
-  const rCash = Number(state.cashRate) || 0.04;
+  const rCash = _cashRateEff();
   const userRate = Number(p.investRate) > 0 ? Number(p.investRate) : 0;
   const choice = userRate ? { pre: userRate, tax: p.investTax || 'slab' } : null;
   const rInv = choice ? _dcAfterTax(choice, yrs) : rCash;
@@ -12596,6 +12660,7 @@ function dcDownPaymentOptions(dec, appetiteKey, monthIso) {
   return { rows, best, choice, rInv, rate, yrs, cur };
 }
 
+const _dcDpOpen = {};   // question id -> breakdown open (this session; redraws keep it)
 function _dcDownPaymentCard(d, appetite, askedLabel) {
   const p = d.params || {};
   if (!(Number(p.loanYears) > 0) || !(Number(p.cost) > 0)) return '';
@@ -12603,7 +12668,7 @@ function _dcDownPaymentCard(d, appetite, askedLabel) {
   if (!o) return '';
   const pct = x => (x * 100).toFixed(1) + '%';
   const L = o.rate, T = o.yrs;
-  const beSlab = _dcBreakeven(L, 'slab', T), beGain = _dcBreakeven(L, 'ltcg', T), beFree = _dcBreakeven(L, 'exempt', T);
+  const beSlab = _dcBreakeven(L, 'slab', T), beGain = _dcBreakeven(L, 'ltcg', T), beFree = _dcBreakeven(L, 'exempt', T), beShort = _dcBreakeven(L, 'stcg', T);
   const curRow = o.rows.find(x => x.current);
   const own = o.choice;
   const beats = own && o.rInv > L;
@@ -12630,9 +12695,13 @@ function _dcDownPaymentCard(d, appetite, askedLabel) {
     <div style="font-size:12.5px;font-weight:600;margin-bottom:4px;">To beat your ${pct(L)} loan, money you keep must earn at least (before tax):</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-bottom:10px;" data-dp-breakeven>
       <div style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;"><div style="font-size:18px;font-weight:600;">${pct(beSlab)}</div><div style="font-size:11px;color:var(--ink-muted);line-height:1.4;">if it pays <strong>interest</strong> (FDs, most bonds, NCDs): taxed at 31.2%</div></div>
-      <div style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;"><div style="font-size:18px;font-weight:600;">${pct(beGain)}</div><div style="font-size:11px;color:var(--ink-muted);line-height:1.4;">if the return is a <strong>gain</strong> on a listed bond held over 12 months (zero-coupon, bought below face value): taxed at 13%</div></div>
+      <div style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;"><div style="font-size:18px;font-weight:600;">${pct(beGain)}</div><div style="font-size:11px;color:var(--ink-muted);line-height:1.4;">if the return is a <strong>gain held over 12 months</strong>: a listed bond (zero-coupon, bought below face value) or an equity-taxed fund (e.g. arbitrage): taxed at 13%. Equity gains up to Rs 1.25 lakh each a year are exempt, but your SIP gains share that exemption</div></div>
+      <div style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;"><div style="font-size:18px;font-weight:600;">${pct(beShort)}</div><div style="font-size:11px;color:var(--ink-muted);line-height:1.4;">if it is an <strong>equity-taxed fund sold within 12 months</strong>: taxed at 20.8% (20% + cess)</div></div>
       <div style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;"><div style="font-size:18px;font-weight:600;">${pct(beFree)}</div><div style="font-size:11px;color:var(--ink-muted);line-height:1.4;">if it is <strong>tax-free</strong> (tax-free PSU bonds)</div></div>
     </div>
+    <details data-dp-more ${_dcDpOpen[d.id] ? 'open' : ''} style="border-top:1px solid var(--line);padding-top:8px;">
+    <summary style="cursor:pointer;font-size:12.5px;color:var(--ink-dim);padding:2px 0;"><span data-dp-more-label>${_dcDpOpen[d.id] ? 'Hide breakdown' : 'Show breakdown'}</span>${o.best ? ` · Recommended: <strong>${Math.round(o.best.pct * 100)}% down (${_dcM(o.best.down)})</strong>` : ''}</summary>
+    <div style="margin-top:10px;">
     <details style="margin-bottom:10px;" open><summary style="cursor:pointer;font-size:12px;color:var(--ink-dim);">What to check before investing the money you keep</summary>
       <ul style="font-size:11.5px;line-height:1.6;margin:6px 0 0 18px;padding:0;color:var(--ink-dim);">
         <li><strong>Credit rating:</strong> prefer AAA or AA. Yields far above safe bonds (around 7% today) usually mean the issuer is riskier; the extra return is payment for the risk of losing principal.</li>
@@ -12645,12 +12714,14 @@ function _dcDownPaymentCard(d, appetite, askedLabel) {
     </details>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;font-size:11.5px;color:var(--ink-muted);margin-bottom:8px;">
       <label>Your instrument's return (before tax)<br><input type="number" data-dp-rate min="0" max="30" step="0.05" value="${p.investRate ? +(p.investRate * 100).toFixed(2) : ''}" placeholder="e.g. 11.5" style="width:110px;padding:4px 6px;" /> %</label>
-      <label>Taxed as<br><select data-dp-tax style="padding:4px 6px;">${taxOpt('slab', 'Interest (31.2%)')}${taxOpt('ltcg', 'Gain after 12 months (13%)')}${taxOpt('exempt', 'Tax-free')}</select></label>
+      <label>Taxed as<br><select data-dp-tax style="padding:4px 6px;">${taxOpt('slab', 'Interest (31.2%)')}${taxOpt('ltcg', 'Gain after 12 months (13%)')}${taxOpt('stcg', 'Equity fund under 12 months (20.8%)')}${taxOpt('exempt', 'Tax-free')}</select></label>
       ${own ? `<span style="padding-bottom:5px;">= <strong>${pct(o.rInv)}</strong> after tax, ${o.rInv > L ? '<span style="color:var(--accent-bright);">beats</span>' : '<span style="color:var(--red);">below</span>'} your ${pct(L)} loan</span>` : '<span style="padding-bottom:5px;">optional: leave blank if you have nothing in mind</span>'}
     </div>
     <div style="font-size:12.5px;line-height:1.6;margin-bottom:8px;">${verdict}${o.best ? ` <strong>Recommended: ${Math.round(o.best.pct * 100)}% down (${_dcM(o.best.down)})</strong>${curRow && o.best.down !== curRow.down ? `, ${_dcM(Math.abs(o.best.nw - curRow.nw))} ${o.best.nw >= curRow.nw ? 'better' : 'worse'} than yours by ${escapeHtml(o.best.iso)}` : ''}.` : ''}</div>
     <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:var(--ink-muted);font-size:10.5px;text-align:left;"><th style="padding:4px 6px;">Down</th><th style="padding:4px 6px;text-align:right;">Amount</th><th style="padding:4px 6px;text-align:right;">EMI</th><th style="padding:4px 6px;text-align:right;">Interest</th><th style="padding:4px 6px;text-align:center;">All tests</th><th style="padding:4px 6px;text-align:right;">Net Worth vs yours</th><th></th></tr></thead><tbody>${optRows}</tbody></table></div>
     <div style="font-size:10.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">Tax rules as of ${DC_TAX_ASOF}: interest at 31.2% (30% slab + 4% cess); gains on listed bonds held over 12 months at 13% (12.5% + cess); car-loan interest has no tax benefit. Net Worth compared when the loan ends; the 20% floor follows the 20/4/10 car-buying rule. General guidance, not personal financial advice.</div>
+    </div>
+    </details>
   </div>`;
 }
 
@@ -12888,6 +12959,11 @@ function renderDecisionDetail() {
     finally { _dcMemo.active = false; }
     if (token !== _dcRenderToken) return;   // superseded by a newer request
     host.innerHTML = html;
+    const dpMore = host.querySelector('[data-dp-more]');
+    if (dpMore) dpMore.addEventListener('toggle', () => {
+      _dcDpOpen[d.id] = dpMore.open;
+      const lab = dpMore.querySelector('[data-dp-more-label]'); if (lab) lab.textContent = dpMore.open ? 'Hide breakdown' : 'Show breakdown';
+    });
     const dpRate = host.querySelector('[data-dp-rate]'), dpTax = host.querySelector('[data-dp-tax]');
     const dpApply = () => { const v = Number(dpRate.value); d.params.investRate = v > 0 ? v / 100 : 0; d.params.investTax = dpTax.value; delete d.params.investChoice; scheduleSave(); renderDecisions(); };
     if (dpRate) dpRate.addEventListener('change', dpApply);
@@ -14163,6 +14239,47 @@ function _principalFromEmi(emi, roiPct, months) {
 
 // The calculator is a pop-up now (step 7), opened from a loan's Actions menu (pre-loaded with that
 // loan) or from Decisions (custom loan). Same calculator, same Apply / Restore.
+// Prepay or invest? (v2026.12.03.12): prepaying a loan earns its rate, guaranteed, with no tax
+// benefit under the new regime; shows the rate an investment would need to beat that, and whether
+// a prepayment (the one entered above) still leaves your cash cover passing.
+function _prepayCoverCheck(amount, ym, appetiteKey) {
+  const A = DECISION_APPETITES[appetiteKey] || DECISION_APPETITES.balanced;
+  const scen = activeScenariosForRender().concat([{ id: '__pp__', type: 'custom', enabled: true, name: 'Prepayment', params: { incomeOneOffs: [], expenseOneOffs: [{ month: ym, amount, note: 'Loan prepayment', frequency: 'once' }] } }]);
+  const p = runProjection({ scenarios: scen });
+  const i0 = p.isos.indexOf(ym); if (i0 < 0) return null;
+  const liq = _dcLiquidSeries(p);
+  let worst = null;
+  for (let i = i0; i < Math.min(p.isos.length, i0 + 12); i++) {
+    const outflow = Math.max(1, (p.totalExpense[i] || 0) - (i === i0 ? amount : 0));
+    const slack = liq[i] - A.floorMonths * outflow;
+    if (!worst || slack < worst.slack) worst = { iso: p.isos[i], slack, months: liq[i] / outflow };
+  }
+  return { A, worst };
+}
+function _renderPrepayBox() {
+  const box = document.getElementById('emiPrepayBox'); if (!box) return;
+  const s0 = _emiCalcState, L = (Number(s0.roiPct) || 0) / 100;
+  if (!(L > 0) || !(s0.principal > 0)) { box.innerHTML = ''; return; }
+  const yrs = Math.max(1, ((Number(s0.tenureY) || 0) * 12 + (Number(s0.tenureM) || 0)) / 12);
+  const pct = x => (x * 100).toFixed(1) + '%';
+  const app = s0.ppAppetite || 'balanced';
+  const cards = [['interest (FDs, most bonds)', _dcBreakeven(L, 'slab', yrs)], ['a gain held over 12 months (listed bonds, equity-taxed funds)', _dcBreakeven(L, 'ltcg', yrs)], ['an equity-taxed fund sold within 12 months', _dcBreakeven(L, 'stcg', yrs)], ['tax-free', _dcBreakeven(L, 'exempt', yrs)]]
+    .map(([l, v]) => `<div style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;"><div style="font-size:17px;font-weight:600;">${pct(v)}</div><div style="font-size:11px;color:var(--ink-muted);line-height:1.4;">if it pays ${l}</div></div>`).join('');
+  let cover = '<div style="font-size:11.5px;color:var(--ink-muted);">Enter a one-time prepayment and its month above to check your cash cover.</div>';
+  if (s0.lumpSum > 0 && s0.lumpYM) {
+    const c = _prepayCoverCheck(s0.lumpSum, s0.lumpYM, app);
+    if (c && c.worst) cover = `<div style="font-size:12.5px;line-height:1.6;">After a ${fmtMoney(s0.lumpSum)} prepayment in ${escapeHtml(s0.lumpYM)}, your lowest cash cover over the next 12 months is <strong>${c.worst.months.toFixed(1)} months of spending</strong> (${escapeHtml(c.worst.iso)}); ${escapeHtml(c.A.name)} needs ${c.A.floorMonths}. ${c.worst.slack >= 0 ? '<span style="color:var(--accent-bright);">✓ Cover holds</span>, with ' + fmtMoney(Math.round(c.worst.slack)) + ' to spare.' : '<span style="color:var(--red);">✗ Short by ' + fmtMoney(Math.round(-c.worst.slack)) + '</span>: a smaller prepayment, or a later month, keeps your cushion.'}</div>`;
+    else cover = '<div style="font-size:11.5px;color:var(--ink-muted);">That month is outside your plan.</div>';
+  }
+  box.innerHTML = `<div class="card"><div class="card-head">Prepay or invest?</div>
+    <div style="font-size:12.5px;line-height:1.6;margin-bottom:8px;">Prepaying this loan earns <strong>${pct(L)}, guaranteed</strong> (no tax benefit on loan interest under the new regime). An investment beats that only if it earns at least, before tax:</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:10px;">${cards}</div>
+    <div style="display:flex;gap:8px;align-items:center;font-size:11.5px;color:var(--ink-muted);margin-bottom:6px;">Cash cover at <select data-pp-app style="padding:3px 6px;">${Object.keys(DECISION_APPETITES).map(k => `<option value="${k}" ${k === app ? 'selected' : ''}>${DECISION_APPETITES[k].name}</option>`).join('')}</select></div>
+    ${cover}
+    <div style="font-size:10.5px;color:var(--ink-muted);margin-top:8px;line-height:1.5;">Interest taxed at 31.2%; gains over 12 months at 13% (equity gains above the Rs 1.25 lakh yearly exemption each, which your SIP gains share); equity funds within 12 months at 20.8%. The cover check uses your regular monthly spending and does not count the lower EMI after prepaying, so it errs on the safe side. General guidance, not personal financial advice.</div></div>`;
+  const sel = box.querySelector('[data-pp-app]'); if (sel) sel.addEventListener('change', () => { _emiCalcState.ppAppetite = sel.value; _renderPrepayBox(); });
+}
+
 function openLoanCalculator(emiIdx) {
   renderEmiCalc();
   const sel = document.getElementById('emiLoanSel');
@@ -14284,6 +14401,7 @@ function renderEmiCalc() {
 }
 
 function _emiCalcRecompute() {
+  setTimeout(() => { try { _renderPrepayBox(); } catch (e) {} }, 0);
   const s = _emiCalcState;
   const cur = currencySymbol();
   const resultEl = document.getElementById('emiCalcResult');
