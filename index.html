@@ -2405,7 +2405,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.07';
+const APP_VERSION = '2026.12.03.08';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -14001,7 +14001,20 @@ function _emiMonthsClosedForm(principal, emi, monthlyRate) {
   return -Math.log(1 - (principal * monthlyRate) / emi) / Math.log(1 + monthlyRate);
 }
 
-let _emiCalcState = { loanId: '', principal: 0, roiPct: 8.5, baselineEmi: 0, newEmi: 0, lumpSum: 0, lumpYM: '', stepPct: 0, stepFromYM: '', showTable: false };
+let _emiCalcState = { loanId: '', principal: 0, roiPct: 8.5, baselineEmi: 0, newEmi: 0, lumpSum: 0, lumpYM: '', stepPct: 0, stepFromYM: '', showTable: false, tenureY: 0, tenureM: 0, loanEmi: 0, principalDerived: false };
+// EMI from principal, annual rate (%) and tenure in months (reducing balance). v2026.12.03.08:
+// the calculator asks for tenure and works the EMI out, instead of asking for the EMI.
+function _emiFromTerms(P, roiPct, months) {
+  if (!(P > 0) || !(months > 0)) return 0;
+  const r = (roiPct / 100) / 12;
+  return r > 0 ? P * r / (1 - Math.pow(1 + r, -months)) : P / months;
+}
+// Principal that a given EMI repays over `months` at roiPct (the inverse).
+function _principalFromEmi(emi, roiPct, months) {
+  if (!(emi > 0) || !(months > 0)) return 0;
+  const r = (roiPct / 100) / 12;
+  return r > 0 ? emi * (1 - Math.pow(1 + r, -months)) / r : emi * months;
+}
 
 // The calculator is a pop-up now (step 7), opened from a loan's Actions menu (pre-loaded with that
 // loan) or from Decisions (custom loan). Same calculator, same Apply / Restore.
@@ -14037,9 +14050,11 @@ function renderEmiCalc() {
         <div class="field"><label>Load from my loans</label><select id="emiLoanSel">${loanOpts}</select></div>
         <div class="field"><label>Outstanding principal</label><div class="inline-prefix" data-prefix="${cur}"><input type="number" id="emiPrincipal" min="0" step="any" value="${_emiCalcState.principal||''}" /></div></div>
         <div class="field"><label>Interest rate (% p.a.)</label><input type="number" id="emiRoi" min="0" max="50" step="0.05" value="${_emiCalcState.roiPct||''}" /></div>
-        <div class="field"><label>Current / scheduled EMI</label><div class="inline-prefix" data-prefix="${cur}"><input type="number" id="emiBaseline" min="0" step="any" value="${_emiCalcState.baselineEmi||''}" /></div></div>
+        <div class="grid-2" style="gap:10px;"><div class="field"><label>Remaining tenure · years</label><input type="number" id="emiTenureY" min="0" max="40" step="1" value="${(_emiCalcState.tenureY || _emiCalcState.tenureM) ? (_emiCalcState.tenureY || 0) : ''}" /></div><div class="field"><label>and months</label><input type="number" id="emiTenureM" min="0" max="11" step="1" value="${(_emiCalcState.tenureY || _emiCalcState.tenureM) ? (_emiCalcState.tenureM || 0) : ''}" /></div></div>
+        <div class="field"><label>EMI <span class="opt">calculated</span></label><div id="emiCalcEmi" style="font-family:'JetBrains Mono',monospace;font-size:18px;font-weight:600;padding:4px 0;">${_emiCalcState.baselineEmi ? fmtMoney(Math.round(_emiCalcState.baselineEmi)) : '—'}</div><div id="emiCalcEmiNote" style="font-size:11.5px;color:var(--ink-muted);line-height:1.5;"></div></div>
+        <input type="hidden" id="emiBaseline" value="${_emiCalcState.baselineEmi||''}" />
         <hr style="border:none;border-top:1px solid var(--line);margin:6px 0;" />
-        <div class="field"><label>New EMI to test</label><div class="inline-prefix" data-prefix="${cur}"><input type="number" id="emiNew" min="0" step="any" value="${_emiCalcState.newEmi||''}" placeholder="e.g. 52000" /></div></div>
+        <div class="field"><label>Higher EMI to test <span class="opt">optional</span></label><div class="inline-prefix" data-prefix="${cur}"><input type="number" id="emiNew" min="0" step="any" value="${_emiCalcState.newEmi||''}" placeholder="blank = the calculated EMI" /></div></div>
         <div class="grid-2" style="gap:10px;">
           <div class="field"><label>One-time prepayment <span class="opt">optional</span></label><div class="inline-prefix" data-prefix="${cur}"><input type="number" id="emiLump" min="0" step="any" value="${_emiCalcState.lumpSum||''}" /></div></div>
           <div class="field"><label>Prepayment month</label><input type="month" id="emiLumpYM" value="${lumpYM}" /></div>
@@ -14067,19 +14082,46 @@ function renderEmiCalc() {
     if (v !== '') {
       const e = emis[Number(v)];
       if (e) {
-        _emiCalcState.principal = e.outstandingPrincipal !== '' && e.outstandingPrincipal != null ? Number(e.outstandingPrincipal) : 0;
         _emiCalcState.roiPct = e.roi !== '' && e.roi != null ? (Number(e.roi)*100) : 8.5;
-        _emiCalcState.baselineEmi = Number(e.amount) || 0;
-        _emiCalcState.newEmi = Number(e.amount) || 0;
+        // Remaining tenure = EMIs left on this loan's schedule, counting this month.
+        const nowYm = _emiCurrentYM(), endIso = _emiEndIso(e);
+        const fromYm = (e.startMonth && e.startMonth > nowYm) ? e.startMonth : nowYm;   // a loan not started yet counts from its start
+        let left = 0;
+        if (endIso && endIso >= fromYm) { const [ay, am] = fromYm.split('-').map(Number), [by, bm] = endIso.split('-').map(Number); left = (by * 12 + bm) - (ay * 12 + am) + 1; }
+        _emiCalcState.tenureY = Math.floor(left / 12); _emiCalcState.tenureM = left % 12;
+        _emiCalcState.loanEmi = Number(e.amount) || 0;
+        const hasOut = e.outstandingPrincipal !== '' && e.outstandingPrincipal != null && Number(e.outstandingPrincipal) > 0;
+        _emiCalcState.principal = hasOut ? Number(e.outstandingPrincipal) : Math.round(_principalFromEmi(_emiCalcState.loanEmi, _emiCalcState.roiPct, left));
+        _emiCalcState.principalDerived = !hasOut;
+        _emiCalcState.baselineEmi = _emiFromTerms(_emiCalcState.principal, _emiCalcState.roiPct, left);
+        _emiCalcState.newEmi = 0;   // blank = same as the calculated EMI
       }
+    } else {
+      _emiCalcState.loanEmi = 0; _emiCalcState.principalDerived = false;
     }
     renderEmiCalc();
   });
 
+  // The EMI is worked out from principal, rate and remaining tenure, shown live, with a note when
+  // it differs from the loaded loan's actual EMI (usually a wrong outstanding amount or rate).
+  const showEmi = () => {
+    const s0 = _emiCalcState, el = $('emiCalcEmi'), note = $('emiCalcEmiNote');
+    if (el) el.textContent = s0.baselineEmi ? fmtMoney(Math.round(s0.baselineEmi)) : '—';
+    if (!note) return;
+    const bits = [];
+    if (s0.principalDerived && s0.loanId !== '') bits.push('Outstanding principal worked out from your EMI, rate and remaining months (the loan has no outstanding amount entered).');
+    if (s0.loanId !== '' && s0.loanEmi > 0 && s0.baselineEmi > 0 && Math.abs(s0.baselineEmi - s0.loanEmi) > 100)
+      bits.push(`Your loan's EMI is ${fmtMoney(Math.round(s0.loanEmi))}; these figures give ${fmtMoney(Math.round(s0.baselineEmi))}. Check the outstanding amount, rate or tenure.`);
+    note.innerHTML = bits.map(b => escapeHtml(b)).join('<br>');
+  };
   const readInputs = () => {
     _emiCalcState.principal = Number($('emiPrincipal').value) || 0;
     _emiCalcState.roiPct = Number($('emiRoi').value) || 0;
-    _emiCalcState.baselineEmi = Number($('emiBaseline').value) || 0;
+    if (document.activeElement === $('emiPrincipal')) _emiCalcState.principalDerived = false;
+    _emiCalcState.tenureY = Math.max(0, Math.floor(Number($('emiTenureY').value) || 0));
+    _emiCalcState.tenureM = Math.max(0, Math.min(11, Math.floor(Number($('emiTenureM').value) || 0)));
+    _emiCalcState.baselineEmi = _emiFromTerms(_emiCalcState.principal, _emiCalcState.roiPct, _emiCalcState.tenureY * 12 + _emiCalcState.tenureM);
+    showEmi();
     _emiCalcState.newEmi = Number($('emiNew').value) || 0;
     _emiCalcState.lumpSum = Number($('emiLump').value) || 0;
     _emiCalcState.lumpYM = $('emiLumpYM').value || '';
@@ -14087,11 +14129,12 @@ function renderEmiCalc() {
     _emiCalcState.stepFromYM = $('emiStepFromYM').value || '';
     _emiCalcRecompute();
   };
-  ['emiPrincipal','emiRoi','emiBaseline','emiNew','emiLump','emiLumpYM','emiStepPct','emiStepFromYM'].forEach(id => {
+  ['emiPrincipal','emiRoi','emiTenureY','emiTenureM','emiNew','emiLump','emiLumpYM','emiStepPct','emiStepFromYM'].forEach(id => {
     const el = $(id); if (el) el.addEventListener('input', readInputs);
   });
   const calcBtn = $('emiCalcBtn');
   if (calcBtn) calcBtn.addEventListener('click', readInputs);
+  showEmi();
   _emiCalcRecompute();
 }
 
@@ -14107,7 +14150,7 @@ function _emiCalcRecompute() {
   const newEmi = s.newEmi || baseEmi;
 
   if (P <= 0 || newEmi <= 0) {
-    resultEl.innerHTML = `<div class="card" style="color:var(--ink-muted);font-style:italic;">Enter outstanding principal, rate, and an EMI to see the payoff.</div>`;
+    resultEl.innerHTML = `<div class="card" style="color:var(--ink-muted);font-style:italic;">Enter the outstanding principal, rate and remaining tenure to see the EMI and payoff.</div>`;
     if (tableEl) tableEl.innerHTML = '';
     return;
   }
@@ -14198,8 +14241,8 @@ function _emiApplyToProjection(test) {
   if (s.loanId === '') return;
   const e = state.emis[Number(s.loanId)];
   if (!e) return;
-  const newEmi = s.newEmi || 0;
-  if (newEmi <= 0) { alert('Enter a valid new EMI first.'); return; }
+  const newEmi = Math.round(s.newEmi || s.baselineEmi || 0);   // blank "new EMI" = the calculated EMI
+  if (newEmi <= 0) { alert('Enter the principal, rate and tenure first.'); return; }
   const nowYM = _emiCurrentYM();
   const closeYM = test && test.closeYM ? test.closeYM : _emiShiftYM(nowYM, Math.ceil((test&&test.months)||0));
 
