@@ -2405,7 +2405,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.08';
+const APP_VERSION = '2026.12.03.09';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -12520,6 +12520,107 @@ function findMaxAtYourDown(dec, appetiteKey, monthIso) {
 }
 let _dcLimNote = null;   // the binding limit, for the test boxes
 
+// ---- Down payment or invest? (v2026.12.03.09) ---------------------------------------------
+// Low-risk places to keep money instead of putting it down, researched 3 Dec 2026 (rates change:
+// ask for a refresh). High-risk options (equity) are deliberately left out. Both earners are in
+// the 30% slab: interest is taxed at 31.2% (30% + 4% cess); gains on listed bonds held over 12
+// months at 13% (12.5% + cess); tax-free bond interest is exempt. Car-loan interest gets no tax
+// benefit, so its rate is its real cost.
+const DC_INVEST_ASOF = '3 Dec 2026';
+const DC_TAX_SLAB_EFF = 0.312, DC_LTCG_EFF = 0.13;
+const DC_INVEST_CHOICES = [
+  { id: 'zcb',     name: 'Listed AAA PSU zero-coupon bond, held over 12 months', pre: 0.072,  tax: 'ltcg',   note: 'the return is a capital gain, taxed at 12.5% if held over 12 months; rate estimated from AAA PSU bond yields' },
+  { id: 'sfbfd',   name: 'Small finance bank FD, 3 years (e.g. Jana, Equitas)',  pre: 0.081,  tax: 'slab',   note: 'interest taxed at your slab; deposit insurance covers up to Rs 5 lakh per bank' },
+  { id: 'taxfree', name: 'Tax-free PSU bonds (NHAI, REC, PFC, IRFC), bought on the exchange', pre: 0.055, tax: 'exempt', note: 'interest exempt; 2026 yields 4.5-6.5%; no new issues since 2016' },
+  { id: 'aaa',     name: 'Listed AAA PSU bond paying interest',                  pre: 0.0715, tax: 'slab',   note: 'interest taxed at your slab' },
+  { id: 'fd',      name: 'Large bank FD, 3-5 years (SBI, HDFC, ICICI)',          pre: 0.066,  tax: 'slab',   note: 'interest taxed at your slab' }
+];
+function _dcAfterTax(c, years) {
+  if (c.tax === 'exempt') return c.pre;
+  if (c.tax === 'slab') return c.pre * (1 - DC_TAX_SLAB_EFF);
+  const T = Math.max(1, years || 1);          // gain taxed once, at the end
+  const gain = Math.pow(1 + c.pre, T) - 1;
+  return Math.pow(1 + gain * (1 - DC_LTCG_EFF), 1 / T) - 1;
+}
+// Each down payment from 20% (the 20/4/10 rule) to 100%, plus your current one: tests, EMI,
+// interest and Net Worth when the loan ends. Money not put down is assumed invested in the chosen
+// option (after tax) instead of sitting in cash, and stays reachable for cash cover.
+function dcDownPaymentOptions(dec, appetiteKey, monthIso, choiceId) {
+  _dcSyncFromScenario(dec);
+  const p = dec.params || {};
+  const cost = Number(p.cost) || 0, yrs = Number(p.loanYears) || 0, rate = Number(p.loanRate) || 0;
+  if (!(cost > 0) || !(yrs > 0)) return null;
+  const choice = DC_INVEST_CHOICES.find(c => c.id === choiceId) || DC_INVEST_CHOICES.slice().sort((a, b) => _dcAfterTax(b, yrs) - _dcAfterTax(a, yrs))[0];
+  const rInv = _dcAfterTax(choice, yrs);
+  const rCash = Number(state.cashRate) || 0.04;
+  const cur = Math.round(_dcDown(p));
+  const downs = Array.from(new Set([0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1].map(f => Math.round(cost * f / 1000) * 1000).concat([cur]))).sort((a, b) => a - b);
+  const top = downs[downs.length - 1];
+  const own = dec.scenarioId || null;
+  const rows = downs.map(D => {
+    const params = Object.assign({}, p, { downMode: 'amt', downAmount: D });
+    const probe = { name: dec.name, scenarioId: own, _noSync: true, params };
+    const r = evaluateDecisionAt(probe, appetiteKey, monthIso);
+    const emi = computeEMI(cost - D, rate, yrs);
+    const nwEnd = _dcMemoGet('dpnw|' + JSON.stringify(params) + '|' + (own || ''), () => {
+      const keep = state.emis;
+      if (own) state.emis = (state.emis || []).filter(e => !(e && e.fromScenario === own));
+      try {
+        const pr = runProjection({ scenarios: _dcBackdrop(own).concat([{ id: '__dc__', type: 'house', enabled: true, name: dec.name, params }]), excludeScenarioIds: own ? [own] : [] });
+        const j = pr.isos.indexOf(shiftMonth(monthIso, yrs * 12 - 1));
+        const k = j >= 0 ? j : pr.isos.length - 1;
+        return { nw: pr.netWorth[k], iso: pr.isos[k] };
+      } finally { state.emis = keep; }
+    });
+    const kept = top - D;   // money not put down, versus the largest option
+    const uplift = kept * (Math.pow(1 + rInv, yrs) - Math.pow(1 + rCash, yrs));
+    return { down: D, pct: D / cost, loan: cost - D, emi, interest: emi * yrs * 12 - (cost - D), ok: !!(r && r.ok), nw: nwEnd.nw + uplift, iso: nwEnd.iso, current: D === cur };
+  });
+  const passing = rows.filter(x => x.ok);
+  const best = passing.length ? passing.reduce((a, b) => (b.nw > a.nw ? b : a)) : null;
+  return { rows, best, choice, rInv, rate, yrs, cur };
+}
+
+function _dcDownPaymentCard(d, appetite, askedLabel) {
+  const p = d.params || {};
+  if (!(Number(p.loanYears) > 0) || !(Number(p.cost) > 0)) return '';
+  const o = dcDownPaymentOptions(d, appetite, p.month, p.investChoice);
+  if (!o) return '';
+  const pct = x => (x * 100).toFixed(1) + '%';
+  const curRow = o.rows.find(x => x.current);
+  const beats = o.rInv > o.rate;
+  const verdict = !o.best
+    ? `No down payment from 20% to 100% passes every test in ${escapeHtml(askedLabel)}.`
+    : beats
+      ? `Keeping money invested in this option beats your ${pct(o.rate)} loan after tax (${pct(o.rInv)}), so a smaller down payment comes out ahead, as long as every test still passes.`
+      : `After tax, ${pct(o.rInv)} is below your ${pct(o.rate)} loan rate, so every extra rupee put down saves more than it would earn. The best choice is the largest down payment that still passes every test (it keeps your cash cover).`;
+  const choiceRows = DC_INVEST_CHOICES.map(c => {
+    const a = _dcAfterTax(c, o.yrs);
+    return `<tr style="border-top:1px solid var(--line);${c.id === o.choice.id ? 'font-weight:600;' : ''}"><td style="padding:5px 6px;">${escapeHtml(c.name)}<div style="font-size:10.5px;color:var(--ink-muted);font-weight:400;">${escapeHtml(c.note)}</div></td><td style="padding:5px 6px;text-align:right;">${pct(c.pre)}</td><td style="padding:5px 6px;text-align:right;">${pct(a)}</td><td style="padding:5px 6px;text-align:right;color:${a > o.rate ? 'var(--accent-bright)' : 'var(--red)'};">${a > o.rate ? 'beats' : 'below'} ${pct(o.rate)}</td></tr>`;
+  }).join('');
+  const optRows = o.rows.map(x => {
+    const isBest = o.best && x.down === o.best.down;
+    const diff = curRow ? x.nw - curRow.nw : 0;
+    return `<tr style="border-top:1px solid var(--line);${isBest ? 'background:var(--accent-soft);' : ''}${x.ok ? '' : 'color:var(--ink-muted);'}">
+      <td style="padding:5px 6px;white-space:nowrap;">${Math.round(x.pct * 100)}%${x.current ? ' <span style="font-size:10px;">(yours)</span>' : ''}${isBest ? ' <span style="font-size:10px;color:var(--accent-bright);">best</span>' : ''}</td>
+      <td style="padding:5px 6px;text-align:right;">${_dcM(x.down)}</td><td style="padding:5px 6px;text-align:right;">${_dcM(x.emi)}</td><td style="padding:5px 6px;text-align:right;">${_dcM(x.interest)}</td>
+      <td style="padding:5px 6px;text-align:center;">${x.ok ? '✓' : '✗'}</td>
+      <td style="padding:5px 6px;text-align:right;">${x.ok ? (diff === 0 ? '—' : (diff > 0 ? '+' : '−') + _dcM(Math.abs(diff))) : ''}</td>
+      <td style="padding:5px 6px;text-align:right;">${x.ok && !x.current ? `<button class="btn ghost" data-dp-use="${x.down}" style="font-size:10.5px;padding:3px 8px;">Use</button>` : ''}</td></tr>`;
+  }).join('');
+  const sel = `<select data-dp-choice style="font-size:12px;padding:4px 6px;max-width:100%;">${DC_INVEST_CHOICES.map(c => `<option value="${c.id}" ${c.id === o.choice.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select>`;
+  return `<div class="card" style="margin-bottom:16px;" data-dp-card>
+    <div class="card-head">Down payment or invest?</div>
+    <div style="font-size:12.5px;line-height:1.6;margin-bottom:8px;">${verdict}${o.best ? ` <strong>Recommended: ${Math.round(o.best.pct * 100)}% down (${_dcM(o.best.down)})</strong>${curRow && o.best.down !== curRow.down ? `, ${_dcM(Math.abs(o.best.nw - curRow.nw))} ${o.best.nw >= curRow.nw ? 'better' : 'worse'} than yours by ${escapeHtml(o.best.iso)}` : ''}.` : ''}</div>
+    <div style="font-size:11.5px;color:var(--ink-muted);margin-bottom:6px;">Money not put down is assumed invested in: ${sel}</div>
+    <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:var(--ink-muted);font-size:10.5px;text-align:left;"><th style="padding:4px 6px;">Down</th><th style="padding:4px 6px;text-align:right;">Amount</th><th style="padding:4px 6px;text-align:right;">EMI</th><th style="padding:4px 6px;text-align:right;">Interest</th><th style="padding:4px 6px;text-align:center;">All tests</th><th style="padding:4px 6px;text-align:right;">Net Worth vs yours</th><th></th></tr></thead><tbody>${optRows}</tbody></table></div>
+    <details style="margin-top:10px;"><summary style="cursor:pointer;font-size:12px;color:var(--ink-dim);">Low-risk options, after tax at your 30% slab (as of ${DC_INVEST_ASOF})</summary>
+      <div style="overflow-x:auto;margin-top:6px;"><table style="width:100%;border-collapse:collapse;font-size:11.5px;"><thead><tr style="color:var(--ink-muted);font-size:10.5px;text-align:left;"><th style="padding:4px 6px;">Option</th><th style="padding:4px 6px;text-align:right;">Before tax</th><th style="padding:4px 6px;text-align:right;">After tax</th><th style="padding:4px 6px;text-align:right;">vs loan</th></tr></thead><tbody>${choiceRows}</tbody></table></div>
+      <div style="font-size:10.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">Interest taxed at 31.2% (30% slab + 4% cess); gains on listed bonds held over 12 months at 13% (12.5% + cess); tax-free bond interest exempt. Higher-risk options (equity funds) are left out on purpose. Rates change: ask for a refresh. Net Worth is compared when the loan ends; the 20% floor follows the 20/4/10 car-buying rule.</div>
+    </details>
+  </div>`;
+}
+
 /* Horizon net worth without the purchase — the counterfactual. One run. */
 function decisionBaseline(excludeId) {
   // "Without it" must leave out the question's own scenario (switched on, previewed or in the
@@ -12754,6 +12855,14 @@ function renderDecisionDetail() {
     finally { _dcMemo.active = false; }
     if (token !== _dcRenderToken) return;   // superseded by a newer request
     host.innerHTML = html;
+    const ch = host.querySelector('[data-dp-choice]');
+    if (ch) ch.addEventListener('change', () => { d.params.investChoice = ch.value; scheduleSave(); renderDecisions(); });
+    host.querySelectorAll('[data-dp-use]').forEach(b => b.addEventListener('click', () => {
+      d.params.downMode = 'amt'; d.params.downAmount = Number(b.dataset.dpUse) || 0;
+      _dcSyncToScenario(d); scheduleSave();
+      if (typeof renderScenarios === 'function') renderScenarios();
+      renderDecisions();
+    }));
   }, 20);
 }
 
@@ -13080,6 +13189,7 @@ function _dcBuildDetail(d) {
     }
     html += `<div class="card" style="margin-bottom:16px;"><div class="card-head">Your limit in ${escapeHtml(askedLabel)} · ${escapeHtml(appName)}</div>${limBody}</div>`;
   }
+  try { html += _dcDownPaymentCard(d, appetite, askedLabel); } catch (e) { /* never block the answer */ }
 
   // ---------- the four tests
   html += `<div class="card" style="margin-bottom:16px;"><div class="card-head">Why — the four tests · ${A.name} · buying in ${askedLabel}</div>
