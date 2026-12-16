@@ -2407,7 +2407,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.15';
+const APP_VERSION = '2026.12.03.16';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -2753,6 +2753,10 @@ function migrateState(s) {
     // did not follow the ages actually stored, so a band named 0–3 could cover age 0 only. Once:
     // each band's ages are set to the range in its name (0–3 -> ages 0–2, i.e. maxAge 3), and the
     // name becomes a plain stage note. Amounts are untouched.
+    if (!s._retire60Set) {
+      s.retEnabled = true; s.p1RetireAge = 60; if (s.mode === 'partner') s.p2RetireAge = 60;
+      s._retire60Set = true;
+    }
     if (!s._invTaxMigrated) {
       (s.investments || []).forEach(inv => { if (inv && !inv.taxType) inv.taxType = _guessInvTaxType(inv); });
       s._invTaxMigrated = true;
@@ -5783,6 +5787,19 @@ function _taxIfSoldAt(p, idx) {
   return { tax, eqGain, goldGain, items, note };
 }
 
+// Retirement (v2026.12.03.16): one rule for every page. With retirement on, each person's salary
+// stops at their retirement age, counted from their current age today; contributions stop when
+// the last earner retires. It used to apply only on the Dashboard.
+function _defaultRetire() {
+  if (!state.retEnabled) return null;
+  const now = _nowYMkey();
+  const stop = (age, ret) => shiftMonth(now, Math.max(0, Math.round(((Number(ret) || 60) - (Number(age) || 30)) * 12)));
+  const p1StopISO = stop(state.p1CurrentAge, state.p1RetireAge);
+  const p2StopISO = state.mode === 'partner' ? stop(state.p2CurrentAge, state.p2RetireAge) : null;
+  const contribStopISO = (p2StopISO && p2StopISO > p1StopISO) ? p2StopISO : p1StopISO;
+  return { p1StopISO, p2StopISO, contribStopISO };
+}
+
 function runProjection(overrides={}) {
   const horizonStart = overrides.horizonStart || state.horizonStart;
   let horizonEnd = overrides.horizonEnd || state.horizonEnd;
@@ -5934,7 +5951,7 @@ function runProjection(overrides={}) {
   // person's salary/other income drops to zero from their retirement month onward
   // ("true retirement" — no more paycheck). Existing callers pass nothing, so
   // default behavior for every other page is unchanged.
-  const _retire = overrides.retire || null;
+  const _retire = overrides.retire !== undefined ? overrides.retire : _defaultRetire();
   if (_retire) {
     for (let i = 0; i < n; i++) {
       const iso = months[i].iso;
@@ -7317,19 +7334,7 @@ function renderDashboard() {
     const endY = sy + Math.max(0, life - p1Age);
     const wantEnd = endY + '-' + String(sm).padStart(2, '0');
     if (wantEnd > projEnd) projEnd = wantEnd;
-    // Compute each person's retirement month for the true-retirement cutoff.
-    const smStr = String(sm).padStart(2, '0');
-    const p1StopISO = (sy + Math.max(0, p1Ret - p1Age)) + '-' + smStr;
-    let p2StopISO = null;
-    if (state.mode === 'partner') {
-      const p2Age = Number(state.p2CurrentAge) || 28;
-      const p2Ret = Number(state.p2RetireAge) || 58;
-      p2StopISO = (sy + Math.max(0, p2Ret - p2Age)) + '-' + smStr;
-    }
-    // Contributions stop when the LAST earner retires (household still invests
-    // while anyone draws a salary). Corpus is snapshotted at P1 retirement anyway.
-    const contribStopISO = (p2StopISO && p2StopISO > p1StopISO) ? p2StopISO : p1StopISO;
-    retireOverride = { p1StopISO, p2StopISO, contribStopISO };
+    retireOverride = _defaultRetire();   // the same rule every page uses
   }
   const p = runProjection({ horizonEnd: projEnd, scenarios: activeScenariosForRender(), retire: retireOverride });
 
@@ -10549,7 +10554,10 @@ function _nwInsights(p, idx) {
   const nw = sharedNetWorthSeries(p);
   const prop = m => (p.scAssetSeries || [])[m] || 0;
   const investable = m => nw[m] - prop(m);                       // home value left out; the car is never an asset
-  const spendYr = m => Math.max(1, ((p.totalExpense || [])[m] || 0) * 12);
+  // Ongoing living costs: spending without loan EMIs (your EMIs and scenario purchase loans).
+  // Loans end and are already subtracted as debts, so counting them again would double-count.
+  const scenEmi = m => (p.scenarioBreakdowns || []).reduce((t, b) => t + (b.rows || []).filter(r => r.kind === 'expense' && r.label === 'EMI').reduce((u, r) => u + ((r.values || [])[m] || 0), 0), 0);
+  const spendYr = m => Math.max(1, (((p.totalExpense || [])[m] || 0) - ((p.emiMonthly || [])[m] || 0) - scenEmi(m)) * 12);
   const yrs = (idx - i0) / 12;
   const g = Number(state.expenseGrowthRate) || 0.06;
   const pv = nw[idx] / Math.pow(1 + g, yrs);
@@ -10593,15 +10601,26 @@ function _nwInsights(p, idx) {
   let fiIdx = -1;
   for (let m = Math.max(0, i0); m < p.isos.length; m++) if (investable(m) >= FI_MULTIPLE * spendYr(m)) { fiIdx = m; break; }
   const fiAge = fiIdx >= 0 && a1 ? Math.floor(a1 + (fiIdx - i0) / 12) : null;
-  // where you would want to be by then: a straight path from age 25 to 30x by retirement age
-  const ageNow = age1 || 0;
-  const want = ageNow ? FI_MULTIPLE * Math.max(0, Math.min(1, (ageNow - 25) / Math.max(1, retireAge - 25))) : null;
+  // Verdict: does your projected path reach independence by your planned retirement age?
+  const ret = _defaultRetire();
+  let lastIdx = -1;   // money lasts until: after retirement, the first month investable money runs out
+  if (ret) { const r0i = p.isos.indexOf(ret.contribStopISO); if (r0i >= 0) for (let m = r0i; m < p.isos.length; m++) if (investable(m) < 0) { lastIdx = m; break; } }
+  const lastAge = lastIdx >= 0 && a1 ? Math.floor(a1 + (lastIdx - i0) / 12) : null;
+  const endAge = a1 ? Math.floor(a1 + (p.isos.length - 1 - i0) / 12) : null;
+  const want = null;
   let verdict, tone;
-  if (cover >= FI_MULTIPLE) { verdict = `<strong>Secure.</strong> Your investments and cash would cover ${FI_MULTIPLE}+ years of spending: financially independent at this point.`; tone = 'good'; }
-  else if (want == null || cover >= want) { verdict = `<strong>Comfortable for this stage.</strong> You'd be at or ahead of where you'd want to be at ${ageNow || 'this age'} on the way to independence by ${retireAge}.`; tone = 'good'; }
-  else if (cover >= 0.75 * want) { verdict = `<strong>Nearly on track.</strong> About ${fmtMoney((want - cover) * sp / Math.pow(1 + g, yrs), true)} more (in today's money) would put you on track for this stage; a modest step-up in saving closes it.`; tone = 'ok'; }
-  else { verdict = `<strong>Behind for this stage, but fixable.</strong> You'd want about ${fmtMoney((want - cover) * sp / Math.pow(1 + g, yrs), true)} more (in today's money) by then. ${fiAge ? `On your current path you still reach independence around age ${fiAge}` : 'Raising savings or trimming costs now has the biggest effect, because it compounds'}.`; tone = 'warn'; }
-  return { iso, pv, nw: nw[idx], age1, age2, kids, loans, inv, sp, cover, emerg, fiIdx, fiAge, retireAge, want, verdict, tone, yrs };
+  const gapMonthly = () => {
+    // extra monthly saving from now that would close the gap at retirement, at 8% a year after tax
+    const rIdx = a1 ? i0 + Math.round((retireAge - a1) * 12) : -1;
+    if (rIdx < 0 || rIdx >= p.isos.length) return null;
+    const gap = FI_MULTIPLE * spendYr(rIdx) - investable(rIdx); if (gap <= 0) return null;
+    const n = rIdx - i0, rm = Math.pow(1.08, 1 / 12) - 1;
+    return gap * rm / (Math.pow(1 + rm, n) - 1);
+  };
+  if (cover >= FI_MULTIPLE) { verdict = `<strong>Secure.</strong> Your investments and cash would cover ${FI_MULTIPLE}+ years of living costs: financially independent at this point.`; tone = 'good'; }
+  else if (fiAge != null && fiAge <= retireAge) { const ahead = retireAge - fiAge; verdict = `<strong>On track.</strong> On your current path you reach financial independence around age ${fiAge}${ahead > 0 ? `, about ${ahead} year${ahead === 1 ? '' : 's'} before your planned retirement at ${retireAge}` : `, right at your planned retirement`}.`; tone = 'good'; }
+  else { const g2 = gapMonthly(); verdict = `<strong>Behind, but fixable.</strong> ${fiAge != null ? `On your current path independence comes around age ${fiAge}, ${fiAge - retireAge} years after your planned retirement at ${retireAge}.` : `Your current path does not reach independence by age ${endAge || 'the end of your plan'}.`}${g2 ? ` Saving about ${fmtMoney(g2, true)} more a month from now (at 8% a year) would bring it to ${retireAge}.` : ''}`; tone = 'warn'; }
+  return { iso, pv, nw: nw[idx], age1, age2, kids, loans, inv, sp, cover, emerg, fiIdx, fiAge, retireAge, want, verdict, tone, yrs, retireOn: !!ret, lastAge, endAge };
 }
 function _renderNwInsights(p, idx, valDate) {
   const host = document.getElementById('nwInsights'); if (!host) return;
@@ -10619,11 +10638,12 @@ function _renderNwInsights(p, idx, valDate) {
     <div style="font-size:13px;line-height:1.6;margin-bottom:10px;color:${col};">${I.verdict}</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;">
       ${stat('In today\'s money', fmtMoney(I.pv, true), `${fmtMoney(I.nw, true)} then, at ${((Number(state.expenseGrowthRate) || 0.06) * 100).toFixed(1)}% inflation`)}
-      ${stat('Years of spending covered', I.cover.toFixed(1) + ' yrs', 'investments + cash − debts (home left out)' + (I.want != null && I.cover < FI_MULTIPLE ? ` · on track ≈ ${I.want.toFixed(1)}` : ''))}
+      ${stat('Years of living costs covered', I.cover.toFixed(1) + ' yrs', 'investments + cash − debts (home left out), against living costs without loan EMIs')}
       ${stat('Emergency cover', I.emerg.toFixed(1) + ' months', 'cash after card dues + liquid investments')}
-      ${stat('Financial independence', I.fiAge ? 'around age ' + I.fiAge : (I.fiIdx >= 0 ? escapeHtml(p.isos[I.fiIdx]) : 'after ' + escapeHtml(p.isos[p.isos.length - 1]) + ' (your plan ends then)'), `${Math.min(100, Math.round(I.cover / FI_MULTIPLE * 100))}% of ${FI_MULTIPLE}× yearly spending by then`)}
+      ${stat('Financial independence', I.fiAge ? 'around age ' + I.fiAge : (I.fiIdx >= 0 ? escapeHtml(p.isos[I.fiIdx]) : 'after ' + escapeHtml(p.isos[p.isos.length - 1]) + ' (your plan ends then)'), `target: by ${I.retireAge} · ${Math.min(100, Math.round(I.cover / FI_MULTIPLE * 100))}% of ${FI_MULTIPLE}× living costs by then`)}
+      ${stat('Money lasts until', !I.retireOn ? 'retirement off' : (I.lastAge != null ? 'age ' + I.lastAge : (I.endAge ? 'beyond age ' + I.endAge : 'beyond your plan')), !I.retireOn ? 'turn retirement on in Rates &amp; Assumptions' : (I.lastAge != null ? 'salaries stop at retirement; savings run out then' : 'salaries stop at retirement; savings still last at the end of your plan'))}
     </div>
-    <div style="font-size:10.5px;color:var(--ink-muted);margin-top:8px;line-height:1.5;">Ages from your current ages (Rates &amp; Assumptions). Financial independence = investments + cash − debts worth ${FI_MULTIPLE}× a year's spending at that time; "on track" assumes a steady path from age 25 to that by your retirement age (${I.retireAge}). Spending includes EMIs while debts are also subtracted, so these figures err on the safe side. A guide, not advice.</div>
+    <div style="font-size:10.5px;color:var(--ink-muted);margin-top:8px;line-height:1.5;">Ages from your current ages (Rates &amp; Assumptions). Financial independence = investments + cash − debts worth ${FI_MULTIPLE}× a year's living costs (spending without loan EMIs, since loans end and are already subtracted as debts); "on track" = your projected path reaches it by your retirement age (${I.retireAge}). Salaries stop at each person's retirement age. A guide, not advice.</div>
   </div>`;
 }
 
