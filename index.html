@@ -2407,7 +2407,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.16';
+const APP_VERSION = '2026.12.03.17';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -10557,7 +10557,12 @@ function _nwInsights(p, idx) {
   // Ongoing living costs: spending without loan EMIs (your EMIs and scenario purchase loans).
   // Loans end and are already subtracted as debts, so counting them again would double-count.
   const scenEmi = m => (p.scenarioBreakdowns || []).reduce((t, b) => t + (b.rows || []).filter(r => r.kind === 'expense' && r.label === 'EMI').reduce((u, r) => u + ((r.values || [])[m] || 0), 0), 0);
-  const spendYr = m => Math.max(1, (((p.totalExpense || [])[m] || 0) - ((p.emiMonthly || [])[m] || 0) - scenEmi(m)) * 12);
+  // ...and without one-off costs (down payments, a child's upfront cost, planned one-offs: the
+  // same one-off rule the Decisions tests use), so a down-payment month is not read as 12 such
+  // months a year (v2026.12.03.17).
+  const _lumps = _dcOneOffSeries(p);
+  const livingMonth = m => Math.max(1, ((p.totalExpense || [])[m] || 0) - ((p.emiMonthly || [])[m] || 0) - scenEmi(m) - (_lumps[m] || 0));
+  const spendYr = m => livingMonth(m) * 12;
   const yrs = (idx - i0) / 12;
   const g = Number(state.expenseGrowthRate) || 0.06;
   const pv = nw[idx] / Math.pow(1 + g, yrs);
@@ -10596,7 +10601,9 @@ function _nwInsights(p, idx) {
   }));
   const inv = investable(idx), sp = spendYr(idx);
   const cover = inv / sp;
-  const liq = _dcLiquidSeries(p)[idx], emerg = liq / (sp / 12);
+  // Emergency cover: reachable cash against a normal month's spending, EMIs included (they are
+  // still due in an emergency), one-off costs left out.
+  const liq = _dcLiquidSeries(p)[idx], emerg = liq / Math.max(1, ((p.totalExpense || [])[idx] || 0) - (_lumps[idx] || 0));
   // financial independence: first month investable >= 30x yearly spending
   let fiIdx = -1;
   for (let m = Math.max(0, i0); m < p.isos.length; m++) if (investable(m) >= FI_MULTIPLE * spendYr(m)) { fiIdx = m; break; }
@@ -10639,7 +10646,7 @@ function _renderNwInsights(p, idx, valDate) {
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;">
       ${stat('In today\'s money', fmtMoney(I.pv, true), `${fmtMoney(I.nw, true)} then, at ${((Number(state.expenseGrowthRate) || 0.06) * 100).toFixed(1)}% inflation`)}
       ${stat('Years of living costs covered', I.cover.toFixed(1) + ' yrs', 'investments + cash − debts (home left out), against living costs without loan EMIs')}
-      ${stat('Emergency cover', I.emerg.toFixed(1) + ' months', 'cash after card dues + liquid investments')}
+      ${stat('Emergency cover', I.emerg.toFixed(1) + ' months', 'cash after card dues + liquid investments, against a normal month (EMIs in, one-off costs out)')}
       ${stat('Financial independence', I.fiAge ? 'around age ' + I.fiAge : (I.fiIdx >= 0 ? escapeHtml(p.isos[I.fiIdx]) : 'after ' + escapeHtml(p.isos[p.isos.length - 1]) + ' (your plan ends then)'), `target: by ${I.retireAge} · ${Math.min(100, Math.round(I.cover / FI_MULTIPLE * 100))}% of ${FI_MULTIPLE}× living costs by then`)}
       ${stat('Money lasts until', !I.retireOn ? 'retirement off' : (I.lastAge != null ? 'age ' + I.lastAge : (I.endAge ? 'beyond age ' + I.endAge : 'beyond your plan')), !I.retireOn ? 'turn retirement on in Rates &amp; Assumptions' : (I.lastAge != null ? 'salaries stop at retirement; savings run out then' : 'salaries stop at retirement; savings still last at the end of your plan'))}
     </div>
