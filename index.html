@@ -1977,6 +1977,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
       <div class="control-row"><div class="ctrl"><label>Valuation Month</label><input type="month" id="nwDate" /></div><div class="ctrl"><label>&nbsp;</label><button class="btn" id="nwRun">Compute</button></div></div>
       <div class="callout">The projection assumes contributions continue at the pace you entered, and each asset earns its rate <strong>compounded monthly</strong>. Adjust rates in the <strong>Rates &amp; Assumptions</strong> section.</div>
       <div class="grid-4" style="margin-bottom:16px;" id="nwKpis"></div>
+      <div id="nwInsights" style="margin-bottom:16px;"></div>
       <div class="grid-main" style="margin-bottom:16px;">
         <div class="card"><div class="card-head">Net Worth Over Time</div><div class="chart-wrap"><canvas id="nwLine"></canvas></div></div>
         <div class="card"><div class="card-head">Composition on Chosen Date</div><div class="chart-wrap"><canvas id="nwDonut"></canvas></div></div>
@@ -2406,7 +2407,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.14';
+const APP_VERSION = '2026.12.03.15';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -10534,6 +10535,98 @@ function _computeNetWorthMilestones(p, nwSeries) {
             .sort((a,b) => a.idx - b.idx).slice(0, 12);
 }
 
+// ---- What this means: insights for the chosen month (v2026.12.03.15) ------------------------
+// Today's money (discounted by your expense growth rate), ages and life stage, children and loans
+// running then, years of spending your investments + cash - debts would cover (home value and car
+// left out), emergency cover, progress to financial independence (30x yearly spending) and when
+// you would reach it, and an honest verdict against where you would want to be at that age on
+// the way to independence by your planned retirement age.
+const FI_MULTIPLE = 30;
+function _nwInsights(p, idx) {
+  const iso = (p.isos || [])[idx], now = _nowYMkey();
+  if (!iso || iso < now) return null;
+  const i0 = p.isos.indexOf(now);
+  const nw = sharedNetWorthSeries(p);
+  const prop = m => (p.scAssetSeries || [])[m] || 0;
+  const investable = m => nw[m] - prop(m);                       // home value left out; the car is never an asset
+  const spendYr = m => Math.max(1, ((p.totalExpense || [])[m] || 0) * 12);
+  const yrs = (idx - i0) / 12;
+  const g = Number(state.expenseGrowthRate) || 0.06;
+  const pv = nw[idx] / Math.pow(1 + g, yrs);
+  const a1 = Number(state.p1CurrentAge) || 0, a2 = state.mode === 'partner' ? (Number(state.p2CurrentAge) || 0) : 0;
+  const age1 = a1 ? Math.floor(a1 + yrs) : null, age2 = a2 ? Math.floor(a2 + yrs) : null;
+  const retireAge = Number(state.p1RetireAge) || 60;
+  // children at that date (committed or previewed child scenarios)
+  const live = new Set((p.scenarioBreakdowns || []).map(b => b.scenarioId));
+  const kids = (state.scenarios || []).filter(sc => sc && sc.type === 'kid' && live.has(sc.id)).map(sc => {
+    const q = sc.params || {}; if (!q.startMonth) return null;
+    const [ky, km] = q.startMonth.split('-').map(Number), [vy, vm] = iso.split('-').map(Number);
+    const mths = (vy * 12 + vm) - (ky * 12 + km);
+    if (mths < 0) return { name: sc.name, notYet: true, inYears: Math.ceil(-mths / 12) };
+    const age = Math.floor(mths / 12);
+    const bands = Array.isArray(q.ageBands) ? q.ageBands : [];
+    const band = bands.find(bd => age < (Number(bd.maxAge) || 0));
+    const b = (p.scenarioBreakdowns || []).find(x => x.scenarioId === sc.id);
+    const rowR = b && (b.rows || []).find(r => r.recurring);
+    const cost = rowR ? (rowR.values[idx] || 0) : 0;
+    const next = bands.find(bd => (Number(bd.maxAge) || 0) > age && bd !== band) && band ? bands[bands.indexOf(band) + 1] : null;
+    const nextIn = band ? (Number(band.maxAge) - age) : null;
+    return { name: sc.name, age, stage: band ? String(band.label || '').replace(/^\s*\d+\s*[–-]\s*\d+\s*\((.*)\)\s*$/, '$1') : 'grown up', cost, next: next && nextIn <= 5 ? { stage: String(next.label || ''), inYears: nextIn } : null };
+  }).filter(Boolean);
+  // loans running at that date
+  const loans = [];
+  (state.emis || []).forEach(e => {
+    const sch = emiScheduleFor(e, p.months); if (!sch || idx < sch.startIdx || idx > sch.endIdx) return;
+    // months left from the loan's own end date (it may run past the end of the plan)
+    const endIso = _emiEndIso(e) || p.isos[sch.endIdx];
+    const [ey, em] = endIso.split('-').map(Number), [vy, vm] = iso.split('-').map(Number);
+    const left = (ey * 12 + em) - (vy * 12 + vm);
+    loans.push({ name: e.name || 'Loan', emi: sch.amounts[idx] || 0, leftYrs: left / 12 });
+  });
+  (p.scenarioBreakdowns || []).forEach(b => (b.rows || []).forEach(r => {
+    if (r.kind === 'liability' && r.loanEmi && ((r.values || [])[idx] || 0) < -0.5) loans.push({ name: b.scenarioName, emi: r.loanEmi, leftYrs: (-(r.values[idx]) / r.loanEmi) / 12 });
+  }));
+  const inv = investable(idx), sp = spendYr(idx);
+  const cover = inv / sp;
+  const liq = _dcLiquidSeries(p)[idx], emerg = liq / (sp / 12);
+  // financial independence: first month investable >= 30x yearly spending
+  let fiIdx = -1;
+  for (let m = Math.max(0, i0); m < p.isos.length; m++) if (investable(m) >= FI_MULTIPLE * spendYr(m)) { fiIdx = m; break; }
+  const fiAge = fiIdx >= 0 && a1 ? Math.floor(a1 + (fiIdx - i0) / 12) : null;
+  // where you would want to be by then: a straight path from age 25 to 30x by retirement age
+  const ageNow = age1 || 0;
+  const want = ageNow ? FI_MULTIPLE * Math.max(0, Math.min(1, (ageNow - 25) / Math.max(1, retireAge - 25))) : null;
+  let verdict, tone;
+  if (cover >= FI_MULTIPLE) { verdict = `<strong>Secure.</strong> Your investments and cash would cover ${FI_MULTIPLE}+ years of spending: financially independent at this point.`; tone = 'good'; }
+  else if (want == null || cover >= want) { verdict = `<strong>Comfortable for this stage.</strong> You'd be at or ahead of where you'd want to be at ${ageNow || 'this age'} on the way to independence by ${retireAge}.`; tone = 'good'; }
+  else if (cover >= 0.75 * want) { verdict = `<strong>Nearly on track.</strong> About ${fmtMoney((want - cover) * sp / Math.pow(1 + g, yrs), true)} more (in today's money) would put you on track for this stage; a modest step-up in saving closes it.`; tone = 'ok'; }
+  else { verdict = `<strong>Behind for this stage, but fixable.</strong> You'd want about ${fmtMoney((want - cover) * sp / Math.pow(1 + g, yrs), true)} more (in today's money) by then. ${fiAge ? `On your current path you still reach independence around age ${fiAge}` : 'Raising savings or trimming costs now has the biggest effect, because it compounds'}.`; tone = 'warn'; }
+  return { iso, pv, nw: nw[idx], age1, age2, kids, loans, inv, sp, cover, emerg, fiIdx, fiAge, retireAge, want, verdict, tone, yrs };
+}
+function _renderNwInsights(p, idx, valDate) {
+  const host = document.getElementById('nwInsights'); if (!host) return;
+  const I = _nwInsights(p, idx);
+  if (!I) { host.innerHTML = ''; return; }
+  const n1 = escapeHtml(state.p1Name || 'You'), n2 = escapeHtml(state.p2Name || 'your partner');
+  const who = I.age1 ? (I.age2 ? `${n1} will be <strong>${I.age1}</strong>, ${n2} <strong>${I.age2}</strong>.` : `You'll be <strong>${I.age1}</strong>.`) : '';
+  const kidTxt = I.kids.map(k => k.notYet ? `${escapeHtml(k.name)}: planned in about ${k.inYears} year${k.inYears === 1 ? '' : 's'}.` : `Your child will be <strong>${k.age}</strong>, ${escapeHtml(k.stage)}${k.cost ? ` (about ${fmtMoney(k.cost, true)} a month)` : ''}${k.next ? `; ${escapeHtml(k.next.stage)} starts in ${k.next.inYears} year${k.next.inYears === 1 ? '' : 's'}` : ''}.`).join(' ');
+  const loanTxt = I.loans.length ? I.loans.map(l => `${escapeHtml(l.name)}: ${l.leftYrs >= 1 ? Math.round(l.leftYrs) + ' year' + (Math.round(l.leftYrs) === 1 ? '' : 's') : Math.round(l.leftYrs * 12) + ' months'} left (${fmtMoney(l.emi, true)}/month)`).join('; ') + '.' : 'No loans running.';
+  const col = I.tone === 'good' ? 'var(--accent-bright)' : I.tone === 'ok' ? 'var(--gold-bright)' : 'var(--red)';
+  const stat = (l, v, sub) => `<div style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;"><div style="font-size:10.5px;color:var(--ink-muted);text-transform:uppercase;letter-spacing:.04em;">${l}</div><div style="font-size:17px;font-weight:600;margin-top:2px;">${v}</div>${sub ? `<div style="font-size:10.5px;color:var(--ink-muted);margin-top:2px;line-height:1.4;">${sub}</div>` : ''}</div>`;
+  host.innerHTML = `<div class="card" data-nw-insights style="border-left:3px solid ${col};">
+    <div class="card-head">What this means · ${escapeHtml(valDate)}</div>
+    <div style="font-size:13px;line-height:1.7;margin-bottom:10px;">${who} ${kidTxt} ${loanTxt}</div>
+    <div style="font-size:13px;line-height:1.6;margin-bottom:10px;color:${col};">${I.verdict}</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;">
+      ${stat('In today\'s money', fmtMoney(I.pv, true), `${fmtMoney(I.nw, true)} then, at ${((Number(state.expenseGrowthRate) || 0.06) * 100).toFixed(1)}% inflation`)}
+      ${stat('Years of spending covered', I.cover.toFixed(1) + ' yrs', 'investments + cash − debts (home left out)' + (I.want != null && I.cover < FI_MULTIPLE ? ` · on track ≈ ${I.want.toFixed(1)}` : ''))}
+      ${stat('Emergency cover', I.emerg.toFixed(1) + ' months', 'cash after card dues + liquid investments')}
+      ${stat('Financial independence', I.fiAge ? 'around age ' + I.fiAge : (I.fiIdx >= 0 ? escapeHtml(p.isos[I.fiIdx]) : 'after ' + escapeHtml(p.isos[p.isos.length - 1]) + ' (your plan ends then)'), `${Math.min(100, Math.round(I.cover / FI_MULTIPLE * 100))}% of ${FI_MULTIPLE}× yearly spending by then`)}
+    </div>
+    <div style="font-size:10.5px;color:var(--ink-muted);margin-top:8px;line-height:1.5;">Ages from your current ages (Rates &amp; Assumptions). Financial independence = investments + cash − debts worth ${FI_MULTIPLE}× a year's spending at that time; "on track" assumes a steady path from age 25 to that by your retirement age (${I.retireAge}). Spending includes EMIs while debts are also subtracted, so these figures err on the safe side. A guide, not advice.</div>
+  </div>`;
+}
+
 function renderNetWorth() {
   // Default to the current month rather than the end of the horizon. Opening on a date ten
   // years out meant the first figures seen were a projection, not a position, and had to be
@@ -10729,6 +10822,7 @@ function renderNetWorth() {
                 note: 'Card balances you owe, plus every EMI still to pay on each loan after this month\'s EMI (your EMIs and any loan in an active scenario). A loan that has not started yet is not counted. A card in credit is owed to you, so it is not a debt.' }
   };
   const _nwKeys = ['total', 'liquid', 'illiquid', 'debts'];
+  try { _renderNwInsights(p, idx, valDate); } catch (e) { const h = document.getElementById('nwInsights'); if (h) h.innerHTML = ''; }
   kpiEl.innerHTML = kpiData.map((k, i2) => `<div class="card kpi" data-nw-card="${_nwKeys[i2]}" style="cursor:pointer;" title="See what makes this up"><div class="card-head">${k.label}</div><div class="val ${k.color}">${fmtMoney(k.val, true)}</div>${k.sub ? `<div data-nw-aftertax style="font-size:11px;color:var(--ink-dim);margin-top:4px;">${k.sub}</div>` : ''}<div style="font-size:10.5px;color:var(--ink-muted);margin-top:6px;">tap for the breakdown</div></div>`).join('');
   kpiEl.querySelectorAll('[data-nw-card]').forEach(el =>
     el.addEventListener('click', () => openNetWorthBreakdown(el.getAttribute('data-nw-card'))));
