@@ -2407,7 +2407,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.17';
+const APP_VERSION = '2026.12.03.19';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -2777,7 +2777,7 @@ function migrateState(s) {
       const pv = (s._previewMode && Array.isArray(s._previewScenarioIds)) ? s._previewScenarioIds : [];
       (s.scenarios || []).forEach(sc => { if (sc && !sc.committed) sc.enabled = pv.includes(sc.id); });
       (s.decisions || []).forEach(d => {
-        if (!d || !d.params || d.params.purchaseKind === 'invest' || d.scenarioId) return;
+        if (!d || !d.params || DC_NONPURCHASE.includes(d.params.purchaseKind) || d.scenarioId) return;
         const id = 'sc_' + Math.random().toString(36).slice(2, 9);
         const params = {};
         ['month','purchaseKind','cost','downMode','downPct','downAmount','loanYears','loanRate'].forEach(k => { if (d.params[k] !== undefined) params[k] = d.params[k]; });
@@ -3808,7 +3808,32 @@ function computeScenarioEffects(scenarios, monthsMeta, n, salaryGrowth, expenseG
     const p = sc.params || {};
     const scRows = [];
 
-    if (sc.type === 'house') {
+    if (sc.type === 'monthlycost') {
+      // A new monthly cost from a month (rent, school fees, help...), either replacing a budget
+      // line (handled as a revision, see collectRevisionGroups) or added as a new cost that rises
+      // with your yearly expense increase; plus one-time costs at the start, and a refundable
+      // deposit that stays yours (an asset) until it comes back.
+      const q = sc.params || {};
+      const i0 = q.month ? findIdx(q.month) : -1;
+      const amt = Math.max(0, Number(q.amount) || 0);
+      if (i0 >= 0 && amt > 0 && !q.replaceKey) {
+        const [sy] = q.month.split('-').map(Number), g = Number(expenseGrowth) || 0;
+        const row = new Array(n).fill(0);
+        for (let i = i0; i < n; i++) { const [cy] = isos[i].split('-').map(Number); row[i] = amt * Math.pow(1 + g, Math.max(0, cy - sy)); expenseDelta[i] += row[i]; }
+        scRows.push({ label: (q.label || 'Monthly cost') + ' (monthly)', kind: 'expense', values: row, recurring: true });
+      }
+      const up = Math.max(0, Number(q.upfront) || 0), dep = Math.max(0, Number(q.deposit) || 0);
+      if (i0 >= 0 && up > 0) { const row = new Array(n).fill(0); row[i0] = up; expenseDelta[i0] += up; scRows.push({ label: 'One-time costs', kind: 'expense', values: row, lump: true }); }
+      if (i0 >= 0 && dep > 0) {
+        const row = new Array(n).fill(0); row[i0] = dep; expenseDelta[i0] += dep;
+        scRows.push({ label: 'Security deposit paid', kind: 'expense', values: row, lump: true });
+        const back = q.depositBack ? findIdx(q.depositBack) : -1;
+        const aRow = new Array(n).fill(0);
+        for (let i = i0; i < n && (back < 0 || i < back); i++) { aRow[i] = dep; assetDelta[i] += dep; }
+        scRows.push({ label: 'Deposit held (refundable)', kind: 'asset', values: aRow });
+        if (back > i0) { const iRow = new Array(n).fill(0); iRow[back] = dep; incomeDelta[back] += dep; scRows.push({ label: 'Deposit returned', kind: 'income', values: iRow }); }
+      }
+    } else if (sc.type === 'house') {
       const idx = findIdx(p.month);
       if (idx >= 0) {
         const cost = Number(p.cost) || 0;
@@ -4137,6 +4162,15 @@ function resolveRevisionStack(scenarios) {
   const groups = {};
   let seq = 0;
   (scenarios || []).forEach(sc => {
+    // A "Monthly cost" that replaces a budget line is that line's revision from its month.
+    if (sc && sc.type === 'monthlycost') {
+      const q = sc.params || {};
+      if (q.replaceKey && /^\d{4}-\d{2}$/.test(q.month || '') && isFinite(Number(q.amount))) {
+        const tkey = 'category:' + q.replaceKey;
+        (groups[tkey] = groups[tkey] || []).push({ sc, c: { target: 'category', key: q.replaceKey, from: q.month, newAmount: Math.max(0, Number(q.amount)) }, target: 'category', ref: q.replaceKey, newAmount: Math.max(0, Number(q.amount)), from: q.month, seq: seq++, until: null });
+      }
+      return;
+    }
     if (!sc || sc.type !== 'revise') return;
     const list = (sc.params && Array.isArray(sc.params.changes)) ? sc.params.changes : [];
     list.forEach(c => {
@@ -4570,6 +4604,10 @@ function _ooScenarioItems() {
       (p.incomeOneOffs || []).forEach(o => out.push({ kind: 'Income', note: o.note || 'Income', month: o.month, amount: o.amount, freq: o.frequency || 'once', sc }));
       (p.expenseOneOffs || []).forEach(o => out.push({ kind: 'Expense', note: o.note || 'Expense', month: o.month, amount: o.amount, freq: o.frequency || 'once', sc }));
     } else if (sc.type === 'kid' && Number(p.lumpSum) > 0) out.push({ kind: 'Expense', note: 'Upfront cost', month: p.startMonth, amount: p.lumpSum, freq: 'once', sc });
+    else if (sc.type === 'monthlycost') {
+      if (Number(p.upfront) > 0) out.push({ kind: 'Expense', note: 'One-time costs', month: p.month, amount: p.upfront, freq: 'once', sc });
+      if (Number(p.deposit) > 0) out.push({ kind: 'Expense', note: 'Security deposit', month: p.month, amount: p.deposit, freq: 'once', sc });
+    }
     else if (sc.type === 'house' && p.month) { const d = _dcDown(p); if (d > 0) out.push({ kind: 'Expense', note: 'Down payment', month: p.month, amount: d, freq: 'once', sc }); }
   });
   return out.sort((a, b) => (a.month || '').localeCompare(b.month || ''));
@@ -6499,14 +6537,25 @@ function runProjection(overrides={}) {
       // wrong, so we correct cashContribSeries by the difference.
       const closeEv = Array.isArray(inv.events) ? inv.events.find(e => e.type === 'close') : null;
       const closeYM = closeEv ? closeEv.month : null;
-      const newBal = new Array(n);
-      let prev = inv.balance;
-      let yearStartBal = inv.balance;  // balance at last anniversary (or opening, for year 1)
+      // v2026.12.03.18: anchored at TODAY, like the main calculation. This pass used to start from
+      // the stored balance at the projection's FIRST month and replay every contribution and
+      // anniversary since then, so "today" depended on where the projection started (an annual
+      // fund stored at Rs 3.9 lakh read Rs 5.5 lakh from a May start, Rs 14.3 lakh from 2024).
+      // Months before today keep the main calculation's backward walk from today's figure; from
+      // today on, contributions are added monthly and interest is credited at each anniversary.
+      const _nowA = _nowYMkey();
+      let startIdx = result.isos.indexOf(_nowA);
+      if (startIdx < 0) startIdx = (result.isos[0] > _nowA) ? 0 : n;
+      const engineBal = result.bal[k] || [];
+      const newBal = engineBal.slice();
+      let prev = startIdx < n ? (engineBal[startIdx] || 0) : 0;   // today's value (stored balance, this month netted)
+      let yearStartBal = prev;
       let closed = false;
-      for (let i = 0; i < n; i++) {
+      for (let i = startIdx; i < n; i++) {
         const meta = months[i];
         const ym = result.isos[i];
         if (closed) { newBal[i] = 0; continue; }
+        if (i === startIdx && !(closeYM && ym === closeYM)) { newBal[i] = Math.max(0, prev); continue; }
         if (closeYM && ym === closeYM) {
           // Close month: zero the balance and hold 0 afterwards. The money movement into savings
           // is handled by the REAL redemption transaction (Option A), so we do NOT touch the cash
@@ -10982,6 +11031,7 @@ const SCENARIO_TEMPLATES = [
   { type:'kid', label:'Have a child', icon:'👶', desc:'Age-based monthly costs (India estimates, editable) + optional upfront cost.', color:'var(--accent)' },
   { type:'retirement', label:'Retire early', icon:'🏖️', desc:'Income stops; expenses optionally reduced.', color:'#b58ac4' },
   { type:'custom', label:'Custom', icon:'✦', desc:'Free-form one-offs and a recurring expense bump.', color:'#e0a868' },
+  { type:'monthlycost', label:'Monthly cost', icon:'🏘️', desc:'A new rent, school fee or other monthly cost from a month (replacing a budget line or added), with one-time costs and a refundable deposit.', color:'#c98f6b' },
   { type:'revise', label:'Change my plan', icon:'✎', desc:'From a chosen month, change a salary, rent or any expense, an EMI, or an investment contribution.', color:'#5eb3a8' }
 ];
 
@@ -11001,6 +11051,7 @@ function defaultParamsForType(type) {
   if (type === 'retirement') return { startMonth: (yyyy + 20) + '-' + String(today.getMonth() + 1).padStart(2, '0'), expenseReductionPct: 30 };
   if (type === 'custom')     return { incomeOneOffs: [], expenseOneOffs: [], monthlyExpenseStart: '', monthlyExpenseAmount: 0, monthlyIncomeStart: '', monthlyIncomeAmount: 0 };
   if (type === 'revise')     return { changes: [ _rvBlankChange() ] };
+  if (type === 'monthlycost') return { label: 'New rent', month: shiftMonth(currentCalendarMonth(), 1), amount: 0, replaceKey: (getExpenseCats().find(c => c.key === 'exRent') ? 'exRent' : ''), upfront: 0, deposit: 0, depositBack: '' };
   return {};
 }
 
@@ -11030,6 +11081,10 @@ function scenarioSummary(sc) {
     return `${p.startMonth} · ${fmtMoney(p.monthlyCost||0,true)}/mo${p.lumpSum?' · '+fmtMoney(p.lumpSum,true)+' upfront':''}`;
   }
   if (sc.type === 'retirement') return `${p.startMonth} · expenses −${p.expenseReductionPct||0}%`;
+  if (sc.type === 'monthlycost') {
+    const cat = p.replaceKey ? getExpenseCats().find(c => c.key === p.replaceKey) : null;
+    return `${p.month || '?'} · ${fmtMoney(p.amount || 0, true)}/mo${cat ? ' (replaces ' + cat.label + ')' : ''}${p.upfront ? ' · ' + fmtMoney(p.upfront, true) + ' one-time' : ''}${p.deposit ? ' · ' + fmtMoney(p.deposit, true) + ' deposit' : ''}`;
+  }
   if (sc.type === 'custom') {
     const parts = [];
     if (p.incomeOneOffs?.length) parts.push(`${p.incomeOneOffs.length} income`);
@@ -11394,6 +11449,20 @@ function renderScenarioFields(sc) {
       <div id="scKidPreview" style="margin-top:12px;padding:12px 14px;background:var(--accent-soft);border:1px solid var(--line);border-radius:10px;font-size:12.5px;"></div>
       <input type="hidden" data-sc-param="monthlyCost" value="0" />
       <div style="margin-top:10px;font-size:11.5px;color:var(--ink-muted);font-style:italic;font-family:'Fraunces',serif;">Costs apply by the child's age and grow yearly at your expense rate. Defaults are urban middle/upper-middle-class ballparks (private schooling) — adjust to your situation. After the last band's age, the cost stops.</div>`;
+  }
+  if (sc.type === 'monthlycost') {
+    const cats = getExpenseCats();
+    return nameField + `
+      <div class="grid-2" style="gap:10px;">
+        <div class="field"><label>What is it</label><input type="text" data-sc-param="label" value="${escapeHtml(p.label || '')}" placeholder="e.g. New rent" /></div>
+        <div class="field"><label>From</label><input type="month" data-sc-param="month" value="${p.month || ''}" /></div>
+        <div class="field"><label>Monthly amount</label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-sc-param="amount" min="0" step="any" value="${p.amount || 0}" /></div></div>
+        <div class="field"><label>Replaces a budget line?</label><select data-sc-param="replaceKey"><option value="" ${!p.replaceKey ? 'selected' : ''}>No, it is a new cost</option>${cats.map(c => `<option value="${escapeHtml(c.key)}" ${c.key === p.replaceKey ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}</select></div>
+        <div class="field"><label>One-time costs <span class="opt">brokerage, setup</span></label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-sc-param="upfront" min="0" step="any" value="${p.upfront || 0}" /></div></div>
+        <div class="field"><label>Refundable deposit <span class="opt">optional</span></label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-sc-param="deposit" min="0" step="any" value="${p.deposit || 0}" /></div></div>
+        <div class="field"><label>Deposit back in <span class="opt">optional</span></label><input type="month" data-sc-param="depositBack" value="${p.depositBack || ''}" /></div>
+      </div>
+      <div style="margin-top:10px;font-size:11.5px;color:var(--ink-muted);font-style:italic;font-family:'Fraunces',serif;">The amount rises with your yearly expense increase. A deposit stays yours (counted in Net Worth) until it comes back; one-time costs are spent.</div>`;
   }
   if (sc.type === 'retirement') {
     return nameField + `
@@ -12135,8 +12204,14 @@ const DECISION_KINDS = {
   house: { label:'House',    icon:'🏠', note:'A house is partly an asset — the EMI buys equity as well as shelter, so the net-worth cost understates what you get back.' },
   land:  { label:'Land',     icon:'🌳', note:'Land is an asset, but an illiquid one that produces no income while you hold it.' },
   other: { label:'Purchase', icon:'🏷️', note:'' },
-  invest: { label:'Invest more', icon:'📈', note:'' }
+  invest: { label:'Invest more', icon:'📈', note:'' },
+  monthly: { label:'Monthly cost', icon:'🏘️', note:'' },
+  oneoff: { label:'One-time spend', icon:'🎁', note:'' }
 };
+// Question kinds that are not loan purchases (no linked purchase scenario, no EMI tests).
+const DC_NONPURCHASE = ['invest', 'monthly', 'oneoff'];
+const DC_COST_PRESETS = { rent: { label: 'New rent', replaceKey: 'exRent' }, school: { label: 'School fees', replaceKey: '' }, help: { label: 'Domestic help', replaceKey: '' }, other: { label: 'Monthly cost', replaceKey: '' } };
+const DC_COST_WINDOW = 60;   // judged over 5 years from the start, like SIP questions
 
 // ---- "Invest more": how much SIP can you sustain? (v2026.11.11.10) ----------------------
 // The candidate SIP is tested as a Change my plan contribution revision (target 'invest'), so
@@ -12185,6 +12260,88 @@ function _dcInvestProbe(p, A, startIso, amount, backdrop) {
   }
   return { ok: w.buffer.slack >= 0 && w.cover.slack >= 0, worst:w, sipAtStart: k && proj.contribPerMonth[k] ? (proj.contribPerMonth[k][i0] || 0) : 0, income: proj.totalIncome[i0] || 0, label: proj.labels[i0] };
 }
+// ---- Monthly cost / One-time spend questions (v2026.12.03.19) ----------------------------
+// The candidate is tested as a scenario added to your switched-on scenarios, with the same two
+// tests as "Invest more" over the same 5 years: money left over after it and every SIP, and cash
+// cover. A monthly cost includes its one-time costs and deposit; a one-time spend is a single
+// cost in its month.
+function _dcCostScenario(p, amount) {
+  if (p.purchaseKind === 'oneoff') return { id: '__dccost__', type: 'custom', enabled: true, name: p.label || 'One-time spend', params: { incomeOneOffs: [], expenseOneOffs: [{ month: p.month, amount, note: p.label || 'One-time spend', frequency: 'once' }] } };
+  return { id: '__dccost__', type: 'monthlycost', enabled: true, name: p.label || 'Monthly cost', params: { month: p.month, label: p.label, amount, replaceKey: p.replaceKey || '', upfront: Number(p.upfront) || 0, deposit: Number(p.deposit) || 0, depositBack: p.depositBack || '' } };
+}
+function _dcCostProbe(p, A, amount, backdrop) {
+  const startIso = p.month, endIso = shiftMonth(startIso, DC_COST_WINDOW - 1);
+  const scen = (backdrop || _dcBackdrop()).slice();
+  if (amount != null) scen.push(_dcCostScenario(p, amount));
+  const proj = runProjection({ horizonEnd: endIso, scenarios: scen });
+  const i0 = proj.isos.indexOf(startIso);
+  if (i0 < 0) return null;
+  const lumps = _dcOneOffSeries(proj), liquid = _dcLiquidSeries(proj), liqInv = _dcLiquidInvSeries(proj);
+  const w = { buffer: { slack: Infinity }, cover: { slack: Infinity } };
+  for (let i = i0; i < proj.isos.length; i++) {
+    const lump = lumps[i] || 0, left = _dcLeftOverAt(proj, i, lumps), outflow = Math.max(0, (proj.totalExpense[i] || 0) - lump);
+    const cash = liquid[i] || 0, floor = A.floorMonths * outflow;
+    if (left - A.minBuffer < w.buffer.slack) w.buffer = { slack: left - A.minBuffer, iso: proj.isos[i], label: proj.labels[i], left, contrib: _dcContribAt(proj, i), need: A.minBuffer };
+    if (cash - floor < w.cover.slack) w.cover = { slack: cash - floor, iso: proj.isos[i], label: proj.labels[i], cash, cashOnly: cash - (liqInv[i] || 0), liquidInv: liqInv[i] || 0, floor, outflow, lump };
+  }
+  const cat = p.replaceKey ? ((proj.reviseBase && proj.reviseBase.categoryBase && proj.reviseBase.categoryBase[p.replaceKey]) || [])[i0] : null;
+  return { ok: w.buffer.slack >= 0 && w.cover.slack >= 0, worst: w, income: proj.totalIncome[i0] || 0, label: proj.labels[i0], liquidNow: liquid[i0] || 0, replacedNow: cat };
+}
+function _dcCostCapacity(p, appetiteKey, backdrop) {
+  if (!backdrop && _dcMemo.active && !_dcExcludeIds) return _dcMemoGet('cost|' + JSON.stringify(p) + '|' + appetiteKey, () => _dcCostCapacityRaw(p, appetiteKey));
+  return _dcCostCapacityRaw(p, appetiteKey, backdrop);
+}
+function _dcCostCapacityRaw(p, appetiteKey, backdrop) {
+  const A = DECISION_APPETITES[appetiteKey] || DECISION_APPETITES.comfortable;
+  if (!/^\d{4}-\d{2}$/.test(p.month || '')) return { error: 'Pick a month first.' };
+  const step = p.purchaseKind === 'oneoff' ? 5000 : 500;
+  const at0 = _dcCostProbe(p, A, 0, backdrop);
+  if (!at0) return null;
+  const mine = Number(p.amount) > 0 ? _dcCostProbe(p, A, Number(p.amount), backdrop) : null;
+  const base = { A, label: at0.label, replacedNow: at0.replacedNow, mine, mineAmount: Number(p.amount) || 0 };
+  if (!at0.ok) return Object.assign(base, { max: 0, none: true, limit: at0.worst });
+  let lo = 0, hi = p.purchaseKind === 'oneoff' ? Math.max(500000, Math.ceil((at0.liquidNow * 1.5) / step) * step) : Math.max(50000, Math.ceil(at0.income / step) * step);
+  let atHi = _dcCostProbe(p, A, hi, backdrop);
+  for (let k = 0; k < 4 && atHi.ok; k++) { lo = hi; hi *= 2; atHi = _dcCostProbe(p, A, hi, backdrop); }
+  if (atHi.ok) return Object.assign(base, { max: hi, capped: true, limit: atHi.worst });
+  let fail = atHi;
+  while (hi - lo > step) {
+    const mid = Math.floor((lo + hi) / 2 / step) * step;
+    if (mid <= lo) break;
+    const r = _dcCostProbe(p, A, mid, backdrop);
+    if (r.ok) lo = mid; else { hi = mid; fail = r; }
+  }
+  return Object.assign(base, { max: lo, limit: fail.worst });
+}
+function _dcBuildCostDetail(d) {
+  const p = d.params || {}, appetite = d.appetite || 'comfortable', A = DECISION_APPETITES[appetite];
+  const res = _dcCostCapacity(p, appetite);
+  if (!res) return `<div class="card"><div class="card-head">Outside your horizon</div><div style="padding:12px 0;font-size:13px;color:var(--ink-muted);">${escapeHtml(p.month || 'That month')} is outside your plan.</div></div>`;
+  if (res.error) return `<div class="card"><div class="card-head">Can't work this out</div><div style="padding:12px 0;font-size:13px;color:var(--red);">${escapeHtml(res.error)}</div></div>`;
+  const monthly = p.purchaseKind === 'monthly', per = monthly ? '/mo' : '';
+  const what = escapeHtml(p.label || (monthly ? 'this monthly cost' : 'this spend'));
+  const cat = p.replaceKey ? getExpenseCats().find(c => c.key === p.replaceKey) : null;
+  const all = {}; Object.keys(DECISION_APPETITES).forEach(k => { all[k] = k === appetite ? res : _dcCostCapacity(p, k); });
+  const extras = monthly ? (Number(p.upfront) || 0) + (Number(p.deposit) || 0) : 0;
+  const head = res.none
+    ? `<div style="font-size:15px;line-height:1.5;color:var(--red);"><strong>Nothing passes at ${A.name} from ${escapeHtml(res.label)}</strong>${monthly && extras ? ': even at ₹0 a month, the one-time costs and deposit (' + _dcM(extras) + ') with your plan do not pass' : ': your plan already fails a test in this window'}.</div>`
+    : `<div style="font-size:22px;font-family:'Fraunces',serif;line-height:1.3;">Up to <strong>${_dcM(res.max)}</strong>${per}${res.capped ? '+' : ''} for ${what}${monthly ? ' from ' : ' in '}${escapeHtml(res.label)}</div>
+       <div style="font-size:13px;color:var(--ink-dim);margin-top:4px;">${cat ? `Replaces your ${escapeHtml(cat.label)} (${res.replacedNow != null ? _dcM(res.replacedNow) + '/mo planned then' : 'planned amount'}). ` : (monthly ? 'Added on top of your budget. ' : '')}${monthly && extras ? `Includes ${_dcM(extras)} paid at the start (one-time ${_dcM(Number(p.upfront) || 0)}${Number(p.deposit) > 0 ? ', deposit ' + _dcM(Number(p.deposit)) + ', which stays yours' : ''}).` : ''}</div>`;
+  const chips = Object.keys(DECISION_APPETITES).map(k => { const r = all[k]; const v = r && !r.error ? (r.none ? '₹0' : _dcM(r.max) + (r.capped ? '+' : '')) : '—';
+    return `<div style="flex:1;min-width:120px;border:1px solid var(--line);border-radius:10px;padding:9px 11px;${k === appetite ? 'box-shadow:0 0 0 2px var(--accent-glow);' : ''}"><div style="font-size:11px;color:var(--ink-muted);">${DECISION_APPETITES[k].name}</div><div style="font-weight:600;font-size:14px;">${v}${per}</div></div>`; }).join('');
+  const limit = res.capped ? 'Nothing in the tests binds up to this level.' : _dcInvestLimitText(res.limit, A);
+  let mine = '';
+  if (res.mine) { const m = res.mine, b = m.worst.buffer, c = m.worst.cover;
+    mine = `<div class="card" style="margin-bottom:16px;"><div class="card-head">Your figure: ${_dcM(res.mineAmount)}${per}</div><div style="font-size:13px;line-height:1.7;">${m.ok ? '<span style="color:var(--accent-bright);">✓ Passes at ' + A.name + '</span>' : '<span style="color:var(--red);">✗ Does not pass at ' + A.name + '</span>'}<br>Money left over: lowest ${_dcM(b.left)} in ${escapeHtml(b.label)} (needs ${_dcM(A.minBuffer)}) ${b.slack >= 0 ? '✓' : '✗'}<br>Cash cover: lowest ${_dcM(c.cash)} in ${escapeHtml(c.label)} (needs ${_dcM(c.floor)}) ${c.slack >= 0 ? '✓' : '✗'}</div></div>`; }
+  const mk = res.none ? '' : `<button class="btn" data-dc-mkscen style="font-size:12px;padding:7px 14px;">Make this a scenario (${_dcM(res.mineAmount > 0 ? res.mineAmount : res.max)}${per})</button>`;
+  return `<div class="card" style="margin-bottom:16px;border-left:3px solid ${res.none ? 'var(--red)' : 'var(--accent-bright)'};">${head}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">${chips}</div>
+      <div style="font-size:12.5px;color:var(--ink-dim);margin-top:10px;line-height:1.6;">${limit}</div>
+      <div style="margin-top:12px;">${mk}</div></div>
+    ${mine}
+    <div style="font-size:11px;color:var(--ink-muted);line-height:1.55;">Judged against your plan with every switched-on scenario, over the 5 years from ${escapeHtml(res.label)}: money left over after this and every SIP stays above ${_dcM(A.minBuffer)}, and cash plus liquid investments cover ${A.floorMonths} months of normal spending. ${monthly ? 'The monthly amount rises with your yearly expense increase. ' : ''}A guide, not advice.</div>`;
+}
+
 // Largest SIP (step DC_INVEST_STEP) that passes both tests, by bisection: more SIP never adds cash.
 function _dcInvestCapacity(p, appetiteKey, startIso, backdrop) {
   if (!backdrop && _dcMemo.active && !_dcExcludeIds) {
@@ -12894,6 +13051,8 @@ function _dcMs(n) { return fmtMoney(Math.round(n), true); }
 
 function decisionSummary(d) {
   const p = d.params || {};
+  if (p.purchaseKind === 'monthly') { const cat = p.replaceKey ? getExpenseCats().find(c => c.key === p.replaceKey) : null; return '🏘️ ' + escapeHtml(p.label || 'Monthly cost') + ' · from ' + (p.month || '?') + (cat ? ' · replaces ' + cat.label : '') + (Number(p.amount) > 0 ? ' · checking ' + _dcMs(Number(p.amount)) + '/mo' : '') + ((Number(p.upfront) || 0) + (Number(p.deposit) || 0) > 0 ? ' · ' + _dcMs((Number(p.upfront) || 0) + (Number(p.deposit) || 0)) + ' upfront' : ''); }
+  if (p.purchaseKind === 'oneoff') return '🎁 ' + escapeHtml(p.label || 'One-time spend') + ' · ' + (p.month || '?') + (Number(p.amount) > 0 ? ' · checking ' + _dcMs(Number(p.amount)) : '');
   if (p.purchaseKind === 'invest') {
     const inv = _dcInvestInstrument(p);
     return '📈 ' + (inv ? inv.name : 'investment removed') + ' · from ' + (p.month || '?') + (Number(p.customAmount) > 0 ? ' · checking ' + _dcMs(Number(p.customAmount)) : '');
@@ -12908,6 +13067,8 @@ function _dcDefaults(kind) {
   if (kind === 'car')   return { month:iso, purchaseKind:'car',   cost:1400000,  downMode:'amt', downPct:20, downAmount:400000, loanYears:5,  loanRate:0.09 };
   if (kind === 'land')  return { month:iso, purchaseKind:'land',  cost:5000000,  downMode:'pct', downPct:30, downAmount:0,      loanYears:10, loanRate:0.09 };
   if (kind === 'other') return { month:iso, purchaseKind:'other', cost:1000000,  downMode:'pct', downPct:20, downAmount:0,      loanYears:5,  loanRate:0.09 };
+  if (kind === 'monthly') return { month: shiftMonth(currentCalendarMonth(), 1), purchaseKind: 'monthly', preset: 'rent', label: 'New rent', replaceKey: (getExpenseCats().find(c => c.key === 'exRent') ? 'exRent' : ''), amount: 0, upfront: 0, deposit: 0, depositBack: '' };
+  if (kind === 'oneoff') return { month: shiftMonth(currentCalendarMonth(), 3), purchaseKind: 'oneoff', label: 'Trip', amount: 0 };
   if (kind === 'invest') {
     const first = (state.investments || []).find(v => v && v.id !== 'savings');
     return { month: shiftMonth(currentCalendarMonth(), 1), purchaseKind:'invest', instrumentId: first ? first.id : '' };
@@ -12939,6 +13100,22 @@ function _dcPaintEditor() {
       </div>
       <div style="font-size:11px;color:var(--ink-muted);margin-top:6px;line-height:1.55;">${rulesFn(DECISION_APPETITES[_dcDraft.appetite])}</div>
     </div>`;
+  if (kind === 'monthly' || kind === 'oneoff') {
+    const costRules = A => `Over 5 years from the start: money left over after this and every SIP stays above ${_dcM(A.minBuffer)}, and cash plus liquid investments cover ${A.floorMonths} months of normal spending.`;
+    const cats = getExpenseCats();
+    document.getElementById('dcEditFields').innerHTML = kindButtons + (kind === 'monthly' ? `
+    <div class="field"><label>What kind of cost?</label><select data-dcp="preset">${Object.keys(DC_COST_PRESETS).map(k => `<option value="${k}" ${k === (p.preset || 'other') ? 'selected' : ''}>${DC_COST_PRESETS[k].label}</option>`).join('')}</select></div>
+    <div class="field"><label>Name it</label><input type="text" data-dcp-text="label" value="${escapeHtml(p.label || '')}" placeholder="e.g. 3BHK in Whitefield" /></div>
+    <div class="field"><label>Replaces a budget line?</label><select data-dcp="replaceKey"><option value="" ${!p.replaceKey ? 'selected' : ''}>No, it is a new cost</option>${cats.map(c => `<option value="${escapeHtml(c.key)}" ${c.key === p.replaceKey ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}</select></div>
+    <div class="field"><label>Starts from</label><input type="month" data-dcp="month" value="${p.month || ''}" /></div>
+    <div class="field"><label>One-time costs at the start <span class="opt">brokerage, moving, setup</span></label><input type="number" data-dcp="upfront" min="0" step="1000" value="${Number(p.upfront) || 0}" /></div>
+    <div class="field"><label>Refundable deposit <span class="opt">security deposit; stays yours</span></label><input type="number" data-dcp="deposit" min="0" step="1000" value="${Number(p.deposit) || 0}" /></div>
+    <div class="field"><label>Deposit back in <span class="opt">optional</span></label><input type="month" data-dcp="depositBack" value="${p.depositBack || ''}" /></div>
+    <div class="field"><label>A monthly amount to check <span class="opt">optional</span></label><input type="number" data-dcp="amount" min="0" step="500" value="${Number(p.amount) || ''}" placeholder="e.g. 55000" /></div>` : `
+    <div class="field"><label>Name it</label><input type="text" data-dcp-text="label" value="${escapeHtml(p.label || '')}" placeholder="e.g. Japan trip, wedding gift" /></div>
+    <div class="field"><label>In which month?</label><input type="month" data-dcp="month" value="${p.month || ''}" /></div>
+    <div class="field"><label>An amount to check <span class="opt">optional</span></label><input type="number" data-dcp="amount" min="0" step="5000" value="${Number(p.amount) || ''}" placeholder="e.g. 250000" /></div>`) + appetiteField(costRules);
+  } else
   if (kind === 'invest') {
     const seen = new Set();
     const invs = (state.investments || []).filter(v => v && v.id !== 'savings' && !seen.has(v.id) && seen.add(v.id));
@@ -12983,6 +13160,11 @@ function _dcPaintEditor() {
   }));
   F.querySelectorAll('[data-dca]').forEach(b => b.addEventListener('click', () => { _dcDraft.appetite = b.dataset.dca; _dcPaintEditor(); }));
   F.querySelectorAll('[data-dcf]').forEach(el => el.addEventListener('input', () => { _dcDraft[el.dataset.dcf] = el.value; }));
+  F.querySelectorAll('[data-dcp-text]').forEach(el => el.addEventListener('input', () => { _dcDraft.params[el.dataset.dcpText] = el.value; if (!_dcDraft.name) {} }));
+  F.querySelectorAll('[data-dcp="preset"]').forEach(el => el.addEventListener('change', () => {
+    const pr = DC_COST_PRESETS[el.value] || DC_COST_PRESETS.other; _dcDraft.params.preset = el.value; _dcDraft.params.label = pr.label;
+    _dcDraft.params.replaceKey = (pr.replaceKey && getExpenseCats().find(c => c.key === pr.replaceKey)) ? pr.replaceKey : ''; _dcPaintEditor();
+  }));
   F.querySelectorAll('[data-dcp]').forEach(el => el.addEventListener('change', () => {
     const key = el.dataset.dcp;
     let v = (el.tagName === 'SELECT' || el.type === 'month') ? el.value : (parseFloat(el.value) || 0);
@@ -13038,6 +13220,13 @@ function _renderDecisionsInner() {
   listEl.innerHTML = state.decisions.map(d => {
     const p = d.params || {}, k = DECISION_KINDS[p.purchaseKind] || DECISION_KINDS.other;
     let badge;
+    if (p.purchaseKind === 'monthly' || p.purchaseKind === 'oneoff') {
+      try {
+        const r = _dcCostCapacity(p, d.appetite || 'comfortable');
+        badge = !r ? { t:'Outside horizon', c:'var(--ink-muted)' } : r.error ? { t:'Check inputs', c:'var(--red)' } : r.none ? { t:'No room', c:'var(--red)' }
+              : { t:'Up to ' + _dcMs(r.max) + (p.purchaseKind === 'monthly' ? '/mo' : '') + (r.capped ? '+' : ''), c:'var(--accent-bright)' };
+      } catch (e) { badge = { t:'—', c:'var(--ink-muted)' }; }
+    } else
     if (p.purchaseKind === 'invest') {
       try {
         const r = _dcInvestCapacity(p, d.appetite || 'comfortable', p.month);
@@ -13106,6 +13295,15 @@ function renderDecisionDetail() {
     finally { _dcMemo.active = false; }
     if (token !== _dcRenderToken) return;   // superseded by a newer request
     host.innerHTML = html;
+    const mkb = host.querySelector('[data-dc-mkscen]');
+    if (mkb) mkb.addEventListener('click', () => {
+      const p0 = d.params || {}, A0 = d.appetite || 'comfortable';
+      const r0 = _dcCostCapacity(p0, A0); const amt = Number(p0.amount) > 0 ? Number(p0.amount) : (r0 && r0.max) || 0;
+      const sc = _dcCostScenario(p0, amt); sc.id = 'sc_' + Math.random().toString(36).slice(2, 9); sc.name = (p0.label || d.name || (p0.purchaseKind === 'oneoff' ? 'One-time spend' : 'Monthly cost'));
+      sc.enabled = true; state.scenarios = state.scenarios || []; state.scenarios.push(sc);
+      scheduleSave(); if (typeof renderScenarios === 'function') renderScenarios(); renderDecisions();
+      mkb.textContent = 'Added to your scenarios ✓'; mkb.disabled = true;
+    });
     const dpMore = host.querySelector('[data-dp-more]');
     if (dpMore) dpMore.addEventListener('toggle', () => {
       _dcDpOpen[d.id] = dpMore.open;
@@ -13171,6 +13369,21 @@ function _dcMeasureScenarios() {
   if (!d) { host.innerHTML = `<div style="font-size:12px;color:var(--ink-muted);">Add a decision first — impact is measured against one.</div>`; return; }
   host.innerHTML = `<div style="font-size:12px;color:var(--ink-muted);font-style:italic;">Measuring…</div>`;
 
+  if (d.params && (d.params.purchaseKind === 'monthly' || d.params.purchaseKind === 'oneoff')) {
+    setTimeout(() => {
+      const app = d.appetite || 'comfortable', on = _dcBackdrop(), per = d.params.purchaseKind === 'monthly' ? '/mo' : '';
+      const withAll = _dcCostCapacity(d.params, app, on);
+      const fmt = r => !r || r.error ? '—' : (r.none ? '₹0' : _dcM(r.max) + (r.capped ? '+' : ''));
+      const rows = on.map(sc => { const r = _dcCostCapacity(d.params, app, on.filter(x => x !== sc));
+        const delta = (r && !r.error && withAll && !withAll.error) ? (r.none ? 0 : r.max) - (withAll.none ? 0 : withAll.max) : null; return { name: sc.name || sc.type, without: fmt(r), delta }; });
+      host.innerHTML = `<div style="border:1px solid var(--line);border-radius:8px;padding:11px 12px;">
+        <div style="font-size:12px;font-weight:600;margin-bottom:3px;">Cost of each assumption, for “${escapeHtml(d.name || d.params.label || 'this decision')}”</div>
+        <div style="font-size:11px;color:var(--ink-muted);margin-bottom:9px;">With everything on, the most that works is <strong>${fmt(withAll)}${per}</strong>.</div>
+        ${rows.map(r => `<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;font-size:12px;border-top:1px solid var(--line);"><span>${escapeHtml(r.name)}</span><span style="color:var(--ink-muted);">without it: ${r.without}${per} · ${r.delta == null ? '—' : r.delta === 0 ? 'no effect' : (r.delta > 0 ? 'costs ' + _dcM(r.delta) + per : 'adds ' + _dcM(-r.delta) + per)}</span></div>`).join('')}
+      </div>`;
+    }, 20);
+    return;
+  }
   if (d.params && d.params.purchaseKind === 'invest') {
     setTimeout(() => {
       const app = d.appetite || 'comfortable', from = d.params.month;
@@ -13225,7 +13438,7 @@ function _dcMeasureScenarios() {
 function _dcRenderCompare() {
   const host = document.getElementById('dcCompare');
   // Purchases only: an SIP-capacity question has no cost, EMI or earliest month to line up.
-  const ds = (state.decisions || []).filter(d => d.params && d.params.purchaseKind !== 'invest');
+  const ds = (state.decisions || []).filter(d => d.params && !DC_NONPURCHASE.includes(d.params.purchaseKind));
   if (ds.length < 2) { host.innerHTML = ''; return; }
   const rows = ds.map(d => {
     const app = d.appetite || 'comfortable';
@@ -13373,6 +13586,7 @@ function _askAboutScenario(scId) {
 
 function _dcBuildDetail(d) {
   if (d.params && d.params.purchaseKind === 'invest') return _dcBuildInvestDetail(d);
+  if (d.params && (d.params.purchaseKind === 'monthly' || d.params.purchaseKind === 'oneoff')) return _dcBuildCostDetail(d);
   const p = d.params || {};
   const kind = DECISION_KINDS[p.purchaseKind] || DECISION_KINDS.other;
   const appetite = d.appetite || 'comfortable';
