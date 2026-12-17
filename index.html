@@ -1682,6 +1682,8 @@ tr:hover td { background: rgba(255,255,255,0.01); }
       <div class="form-grid">
         <div class="field"><label>Your name</label><input type="text" id="p1Name" placeholder="e.g. Arjun" maxlength="40" /></div>
         <div class="field" id="p2NameField" style="display:none;"><label>Partner's name</label><input type="text" id="p2Name" placeholder="e.g. Priya" maxlength="40" /></div>
+        <div class="field"><label>Your date of birth</label><input type="date" id="p1Dob" /></div>
+        <div class="field" id="p2DobField" style="display:none;"><label>Partner's date of birth</label><input type="date" id="p2Dob" /></div>
         <div class="field"><label>Currency</label><select id="currency"><option value="INR">₹ Indian Rupee (INR)</option><option value="USD">$ US Dollar (USD)</option><option value="EUR">€ Euro (EUR)</option><option value="GBP">£ British Pound (GBP)</option><option value="AED">AED UAE Dirham</option><option value="SGD">S$ Singapore Dollar</option><option value="AUD">A$ Australian Dollar</option><option value="CAD">C$ Canadian Dollar</option><option value="JPY">¥ Japanese Yen</option><option value="CHF">CHF Swiss Franc</option></select></div>
         <div class="field"><label>Plan from <span class="opt">horizon start</span></label><input type="month" id="horizonStartInput" /></div>
         <div class="field"><label>Plan until <span class="opt">projection horizon</span></label><input type="month" id="horizonEndInput" /></div>
@@ -1804,11 +1806,11 @@ tr:hover td { background: rgba(255,255,255,0.01); }
         <!-- Retirement ages -->
         <div class="subsection">
           <div class="subsection-title">Retirement <em>ages</em></div>
-          <div class="subsection-desc">Your current age and the age you plan to retire. We use these to place retirement on your projection timeline.</div>
+          <div class="subsection-desc">The age each of you plans to retire. Salaries stop after that birthday month; ages come from your dates of birth.</div>
           <div class="field-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
-            <div class="field"><label id="p1AgeLabel">Your current age</label><input type="number" id="p1CurrentAge" min="18" max="90" step="1" placeholder="30" /></div>
+            <div class="field" style="grid-column:1 / -1;"><div id="retAgeNote" style="font-size:12.5px;color:var(--ink-dim);line-height:1.6;"></div><input type="hidden" id="p1CurrentAge" /></div>
             <div class="field"><label id="p1RetLabel">Your retirement age</label><input type="number" id="p1RetireAge" min="30" max="90" step="1" placeholder="60" /></div>
-            <div class="field" id="p2AgeField" style="display:none;"><label id="p2AgeLabel">Partner's current age</label><input type="number" id="p2CurrentAge" min="18" max="90" step="1" placeholder="28" /></div>
+            <input type="hidden" id="p2CurrentAge" />
             <div class="field" id="p2RetField" style="display:none;"><label id="p2RetLabel">Partner's retirement age</label><input type="number" id="p2RetireAge" min="30" max="90" step="1" placeholder="58" /></div>
           </div>
           <div class="field" style="margin-top:14px;"><label>Life expectancy <span class="opt">plan until this age</span></label><input type="number" id="lifeExpectancy" min="60" max="110" step="1" placeholder="85" /></div>
@@ -2407,7 +2409,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.19';
+const APP_VERSION = '2026.12.03.20';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -2753,6 +2755,7 @@ function migrateState(s) {
     // did not follow the ages actually stored, so a band named 0–3 could cover age 0 only. Once:
     // each band's ages are set to the range in its name (0–3 -> ages 0–2, i.e. maxAge 3), and the
     // name becomes a plain stage note. Amounts are untouched.
+    _syncAgesFromDob(s);
     if (!s._retire60Set) {
       s.retEnabled = true; s.p1RetireAge = 60; if (s.mode === 'partner') s.p2RetireAge = 60;
       s._retire60Set = true;
@@ -3252,6 +3255,8 @@ function saveStep(step) {
     case 1: {
       state.p1Name = (document.getElementById('p1Name').value || '').trim();
       state.p2Name = (document.getElementById('p2Name').value || '').trim();
+      { const d1 = (document.getElementById('p1Dob') || {}).value || '', d2 = (document.getElementById('p2Dob') || {}).value || '';
+        state.p1Dob = _isDob(d1) ? d1 : ''; state.p2Dob = _isDob(d2) ? d2 : ''; _syncAgesFromDob(state); }
       state.currency = document.getElementById('currency').value;
       // Horizon end
       const horInput = document.getElementById('horizonEndInput');
@@ -4921,6 +4926,7 @@ function populateRetirementStep() {
   // Values
   const setVal = (id, v) => { const e = document.getElementById(id); if (e) e.value = v; };
   setVal('p1CurrentAge', state.p1CurrentAge ?? 30);
+  { const el = document.getElementById('retAgeNote'); if (el) el.innerHTML = _retAgeNote(); }
   setVal('p1RetireAge',  state.p1RetireAge ?? 60);
   setVal('p2CurrentAge', state.p2CurrentAge ?? 28);
   setVal('p2RetireAge',  state.p2RetireAge ?? 58);
@@ -4942,9 +4948,10 @@ function saveRetirementStep() {
   state.retEnabled = toggle ? !!toggle.checked : false;
 
   const num = (id, def) => { const e = document.getElementById(id); const v = Number((e||{}).value); return isFinite(v) && v > 0 ? v : def; };
-  state.p1CurrentAge = num('p1CurrentAge', 30);
+  // Current ages come from dates of birth (Edit balances); kept only as a fallback.
+  if (!_dobOf(1)) state.p1CurrentAge = num('p1CurrentAge', state.p1CurrentAge || 30);
   state.p1RetireAge  = num('p1RetireAge', 60);
-  state.p2CurrentAge = num('p2CurrentAge', 28);
+  if (!_dobOf(2)) state.p2CurrentAge = num('p2CurrentAge', state.p2CurrentAge || 28);
   state.p2RetireAge  = num('p2RetireAge', 58);
   state.lifeExpectancy = num('lifeExpectancy', 85);
 
@@ -5295,6 +5302,8 @@ function initWizard() {
   if (p2s) p2s.style.display = showPartner ? 'block' : 'none';
 
   document.getElementById('p1Name').value = state.p1Name || '';
+  { const a = document.getElementById('p1Dob'), b = document.getElementById('p2Dob'); if (a) a.value = state.p1Dob || ''; if (b) b.value = state.p2Dob || '';
+    const f = document.getElementById('p2DobField'); if (f) f.style.display = state.mode === 'partner' ? '' : 'none'; }
   document.getElementById('p2Name').value = state.p2Name || '';
   document.getElementById('currency').value = state.currency || 'INR';
   // Horizon end input — populate from state, set min to one month after horizonStart
@@ -5355,6 +5364,7 @@ function initWizard() {
         state.mode = card.dataset.mode;
         const showP = state.mode === 'partner';
         document.getElementById('p2NameField').style.display = showP ? '' : 'none';
+        { const f = document.getElementById('p2DobField'); if (f) f.style.display = showP ? '' : 'none'; }
         document.getElementById('incomeP2Section').style.display = showP ? 'block' : 'none';
         updateIncomeLabels();
       });
@@ -5828,12 +5838,51 @@ function _taxIfSoldAt(p, idx) {
 // Retirement (v2026.12.03.16): one rule for every page. With retirement on, each person's salary
 // stops at their retirement age, counted from their current age today; contributions stop when
 // the last earner retires. It used to apply only on the Dashboard.
+// ---- Dates of birth (v2026.12.03.20) -------------------------------------------------------
+// Full dates of birth are entered once (Edit balances, first step). Ages anywhere come from them;
+// the stored current age is kept in step for older code paths and used only when no date is set.
+function _isDob(v) { return /^\d{4}-\d{2}-\d{2}$/.test(v || ''); }   // a function, so it is safe before this line runs
+function _dobOf(n) { const v = n === 2 ? state.p2Dob : state.p1Dob; return _isDob(v) ? v : ''; }
+// Completed years on a given date (YYYY-MM-DD).
+function _ageOn(dob, onDate) {
+  const [by, bm, bd] = dob.split('-').map(Number), [y, m, d] = onDate.split('-').map(Number);
+  return y - by - ((m < bm || (m === bm && d < bd)) ? 1 : 0);
+}
+function _todayDate() { const t = new Date(); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); }
+// Age at the end of a month (YYYY-MM): birthdays in that month count.
+function _ageAtMonth(n, iso) {
+  const dob = _dobOf(n);
+  if (dob) { const [y, m] = iso.split('-').map(Number); const last = new Date(y, m, 0).getDate(); return _ageOn(dob, iso + '-' + String(last).padStart(2, '0')); }
+  const a = Number(n === 2 ? state.p2CurrentAge : state.p1CurrentAge) || 0;
+  if (!a) return null;
+  const [ny, nm] = _nowYMkey().split('-').map(Number), [y, m] = iso.split('-').map(Number);
+  return Math.floor(a + ((y * 12 + m) - (ny * 12 + nm)) / 12);
+}
+function _syncAgesFromDob(s) {
+  const t = _todayDate();
+  if (_isDob(s.p1Dob)) s.p1CurrentAge = _ageOn(s.p1Dob, t);
+  if (_isDob(s.p2Dob)) s.p2CurrentAge = _ageOn(s.p2Dob, t);
+}
+// The retirement message for the Retirement section: ages come from dates of birth.
+function _retAgeNote() {
+  const n1 = escapeHtml(state.p1Name || 'You'), n2 = escapeHtml(state.p2Name || 'Partner');
+  const one = (n, name) => { const dob = _dobOf(n); return dob ? `${name}: ${_ageOn(dob, _todayDate())} (born ${escapeHtml(dob)})` : `${name}: no date of birth yet (using age ${Number(n === 2 ? state.p2CurrentAge : state.p1CurrentAge) || '—'})`; };
+  const missing = !_dobOf(1) || (state.mode === 'partner' && !_dobOf(2));
+  return `Ages come from your dates of birth (Edit balances, first step). ${one(1, n1)}${state.mode === 'partner' ? ' · ' + one(2, n2) : ''}.${missing ? ' <strong>Add your date of birth there</strong> for exact ages and retirement months.' : ''}`;
+}
+
 function _defaultRetire() {
   if (!state.retEnabled) return null;
   const now = _nowYMkey();
-  const stop = (age, ret) => shiftMonth(now, Math.max(0, Math.round(((Number(ret) || 60) - (Number(age) || 30)) * 12)));
-  const p1StopISO = stop(state.p1CurrentAge, state.p1RetireAge);
-  const p2StopISO = state.mode === 'partner' ? stop(state.p2CurrentAge, state.p2RetireAge) : null;
+  // With a date of birth: salary stops from the month after the retirement birthday (the last
+  // salary is in the birthday month). Without one: today's age + the years to go, as before.
+  const stop = (n, age, ret) => {
+    const dob = _dobOf(n), R = Number(ret) || 60;
+    if (dob) { const [by, bm] = dob.split('-').map(Number); return shiftMonth((by + R) + '-' + String(bm).padStart(2, '0'), 1); }
+    return shiftMonth(now, Math.max(0, Math.round((R - (Number(age) || 30)) * 12)));
+  };
+  const p1StopISO = stop(1, state.p1CurrentAge, state.p1RetireAge);
+  const p2StopISO = state.mode === 'partner' ? stop(2, state.p2CurrentAge, state.p2RetireAge) : null;
   const contribStopISO = (p2StopISO && p2StopISO > p1StopISO) ? p2StopISO : p1StopISO;
   return { p1StopISO, p2StopISO, contribStopISO };
 }
@@ -10616,7 +10665,7 @@ function _nwInsights(p, idx) {
   const g = Number(state.expenseGrowthRate) || 0.06;
   const pv = nw[idx] / Math.pow(1 + g, yrs);
   const a1 = Number(state.p1CurrentAge) || 0, a2 = state.mode === 'partner' ? (Number(state.p2CurrentAge) || 0) : 0;
-  const age1 = a1 ? Math.floor(a1 + yrs) : null, age2 = a2 ? Math.floor(a2 + yrs) : null;
+  const age1 = a1 || _dobOf(1) ? _ageAtMonth(1, iso) : null, age2 = (state.mode === 'partner' && (a2 || _dobOf(2))) ? _ageAtMonth(2, iso) : null;
   const retireAge = Number(state.p1RetireAge) || 60;
   // children at that date (committed or previewed child scenarios)
   const live = new Set((p.scenarioBreakdowns || []).map(b => b.scenarioId));
@@ -10656,18 +10705,18 @@ function _nwInsights(p, idx) {
   // financial independence: first month investable >= 30x yearly spending
   let fiIdx = -1;
   for (let m = Math.max(0, i0); m < p.isos.length; m++) if (investable(m) >= FI_MULTIPLE * spendYr(m)) { fiIdx = m; break; }
-  const fiAge = fiIdx >= 0 && a1 ? Math.floor(a1 + (fiIdx - i0) / 12) : null;
+  const fiAge = fiIdx >= 0 && (a1 || _dobOf(1)) ? _ageAtMonth(1, p.isos[fiIdx]) : null;
   // Verdict: does your projected path reach independence by your planned retirement age?
   const ret = _defaultRetire();
   let lastIdx = -1;   // money lasts until: after retirement, the first month investable money runs out
   if (ret) { const r0i = p.isos.indexOf(ret.contribStopISO); if (r0i >= 0) for (let m = r0i; m < p.isos.length; m++) if (investable(m) < 0) { lastIdx = m; break; } }
-  const lastAge = lastIdx >= 0 && a1 ? Math.floor(a1 + (lastIdx - i0) / 12) : null;
-  const endAge = a1 ? Math.floor(a1 + (p.isos.length - 1 - i0) / 12) : null;
+  const lastAge = lastIdx >= 0 && (a1 || _dobOf(1)) ? _ageAtMonth(1, p.isos[lastIdx]) : null;
+  const endAge = (a1 || _dobOf(1)) ? _ageAtMonth(1, p.isos[p.isos.length - 1]) : null;
   const want = null;
   let verdict, tone;
   const gapMonthly = () => {
     // extra monthly saving from now that would close the gap at retirement, at 8% a year after tax
-    const rIdx = a1 ? i0 + Math.round((retireAge - a1) * 12) : -1;
+    const rIdx = ret ? p.isos.indexOf(ret.p1StopISO) : -1;
     if (rIdx < 0 || rIdx >= p.isos.length) return null;
     const gap = FI_MULTIPLE * spendYr(rIdx) - investable(rIdx); if (gap <= 0) return null;
     const n = rIdx - i0, rm = Math.pow(1.08, 1 / 12) - 1;
@@ -10699,7 +10748,7 @@ function _renderNwInsights(p, idx, valDate) {
       ${stat('Financial independence', I.fiAge ? 'around age ' + I.fiAge : (I.fiIdx >= 0 ? escapeHtml(p.isos[I.fiIdx]) : 'after ' + escapeHtml(p.isos[p.isos.length - 1]) + ' (your plan ends then)'), `target: by ${I.retireAge} · ${Math.min(100, Math.round(I.cover / FI_MULTIPLE * 100))}% of ${FI_MULTIPLE}× living costs by then`)}
       ${stat('Money lasts until', !I.retireOn ? 'retirement off' : (I.lastAge != null ? 'age ' + I.lastAge : (I.endAge ? 'beyond age ' + I.endAge : 'beyond your plan')), !I.retireOn ? 'turn retirement on in Rates &amp; Assumptions' : (I.lastAge != null ? 'salaries stop at retirement; savings run out then' : 'salaries stop at retirement; savings still last at the end of your plan'))}
     </div>
-    <div style="font-size:10.5px;color:var(--ink-muted);margin-top:8px;line-height:1.5;">Ages from your current ages (Rates &amp; Assumptions). Financial independence = investments + cash − debts worth ${FI_MULTIPLE}× a year's living costs (spending without loan EMIs, since loans end and are already subtracted as debts); "on track" = your projected path reaches it by your retirement age (${I.retireAge}). Salaries stop at each person's retirement age. A guide, not advice.</div>
+    <div style="font-size:10.5px;color:var(--ink-muted);margin-top:8px;line-height:1.5;">Ages from your dates of birth (Edit balances). Financial independence = investments + cash − debts worth ${FI_MULTIPLE}× a year's living costs (spending without loan EMIs, since loans end and are already subtracted as debts); "on track" = your projected path reaches it by your retirement age (${I.retireAge}). Salaries stop at each person's retirement age. A guide, not advice.</div>
   </div>`;
 }
 
@@ -14203,9 +14252,9 @@ function renderRetirementSettings() {
     </div>
     <div id="settingsRetFields" style="display:${on?'block':'none'};">
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
-        <div class="field"><label>${isPartner?escapeHtml(p1n)+"'s":'Your'} current age</label><input type="number" id="setP1Age" min="18" max="90" value="${state.p1CurrentAge||30}"></div>
+        <div class="field" style="grid-column:1 / -1;font-size:12.5px;color:var(--ink-dim);line-height:1.6;">${_retAgeNote()}<input type="hidden" id="setP1Age" value="${state.p1CurrentAge||30}"></div>
         <div class="field"><label>${isPartner?escapeHtml(p1n)+"'s":'Your'} retirement age</label><input type="number" id="setP1Ret" min="30" max="90" value="${state.p1RetireAge||60}"></div>
-        ${isPartner?`<div class="field"><label>${escapeHtml(p2n)}'s current age</label><input type="number" id="setP2Age" min="18" max="90" value="${state.p2CurrentAge||28}"></div>
+        ${isPartner?`<input type="hidden" id="setP2Age" value="${state.p2CurrentAge||28}">
         <div class="field"><label>${escapeHtml(p2n)}'s retirement age</label><input type="number" id="setP2Ret" min="30" max="90" value="${state.p2RetireAge||58}"></div>`:''}
       </div>
       <div class="field" style="margin-bottom:14px;"><label>Life expectancy — plan until this age</label><input type="number" id="setLifeExp" min="60" max="110" value="${state.lifeExpectancy||85}"></div>
@@ -14302,10 +14351,10 @@ function _renderSettingsStrategyList() {
 
 function _saveSettingsRetirement() {
   const num = (id, def) => { const e=document.getElementById(id); const v=Number((e||{}).value); return isFinite(v)&&v>0?v:def; };
-  state.p1CurrentAge = num('setP1Age', 30);
+  if (!_dobOf(1)) state.p1CurrentAge = num('setP1Age', state.p1CurrentAge || 30);
   state.p1RetireAge  = num('setP1Ret', 60);
   if (state.mode === 'partner') {
-    state.p2CurrentAge = num('setP2Age', 28);
+    if (!_dobOf(2)) state.p2CurrentAge = num('setP2Age', state.p2CurrentAge || 28);
     state.p2RetireAge  = num('setP2Ret', 58);
   }
   state.lifeExpectancy = num('setLifeExp', 85);
