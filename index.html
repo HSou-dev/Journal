@@ -2409,7 +2409,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.20';
+const APP_VERSION = '2026.12.03.21';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -10645,6 +10645,22 @@ function _computeNetWorthMilestones(p, nwSeries) {
 // you would reach it, and an honest verdict against where you would want to be at that age on
 // the way to independence by your planned retirement age.
 const FI_MULTIPLE = 30;
+// Living costs per month (spending without loan EMIs and without one-off costs) and the first
+// month investments + cash - debts (home left out) reach 30x a year of them. One definition,
+// used by the Net Worth insights and the Decisions sense check (v2026.12.03.21).
+function _livingSeries(p) {
+  const lumps = _dcOneOffSeries(p);
+  return p.isos.map((_, m) => {
+    const scenEmi = (p.scenarioBreakdowns || []).reduce((t, b) => t + (b.rows || []).filter(r => r.kind === 'expense' && r.label === 'EMI').reduce((u, r) => u + ((r.values || [])[m] || 0), 0), 0);
+    return Math.max(1, ((p.totalExpense || [])[m] || 0) - ((p.emiMonthly || [])[m] || 0) - scenEmi - (lumps[m] || 0));
+  });
+}
+function _fiIndex(p, L) {
+  const i0 = Math.max(0, p.isos.indexOf(_nowYMkey())), nw = sharedNetWorthSeries(p), live = L || _livingSeries(p);
+  for (let m = i0; m < p.isos.length; m++) if (nw[m] - ((p.scAssetSeries || [])[m] || 0) >= FI_MULTIPLE * 12 * live[m]) return m;
+  return -1;
+}
+
 function _nwInsights(p, idx) {
   const iso = (p.isos || [])[idx], now = _nowYMkey();
   if (!iso || iso < now) return null;
@@ -10659,8 +10675,8 @@ function _nwInsights(p, idx) {
   // same one-off rule the Decisions tests use), so a down-payment month is not read as 12 such
   // months a year (v2026.12.03.17).
   const _lumps = _dcOneOffSeries(p);
-  const livingMonth = m => Math.max(1, ((p.totalExpense || [])[m] || 0) - ((p.emiMonthly || [])[m] || 0) - scenEmi(m) - (_lumps[m] || 0));
-  const spendYr = m => livingMonth(m) * 12;
+  const _live = _livingSeries(p);
+  const spendYr = m => _live[m] * 12;
   const yrs = (idx - i0) / 12;
   const g = Number(state.expenseGrowthRate) || 0.06;
   const pv = nw[idx] / Math.pow(1 + g, yrs);
@@ -10703,8 +10719,7 @@ function _nwInsights(p, idx) {
   // still due in an emergency), one-off costs left out.
   const liq = _dcLiquidSeries(p)[idx], emerg = liq / Math.max(1, ((p.totalExpense || [])[idx] || 0) - (_lumps[idx] || 0));
   // financial independence: first month investable >= 30x yearly spending
-  let fiIdx = -1;
-  for (let m = Math.max(0, i0); m < p.isos.length; m++) if (investable(m) >= FI_MULTIPLE * spendYr(m)) { fiIdx = m; break; }
+  const fiIdx = _fiIndex(p, _live);
   const fiAge = fiIdx >= 0 && (a1 || _dobOf(1)) ? _ageAtMonth(1, p.isos[fiIdx]) : null;
   // Verdict: does your projected path reach independence by your planned retirement age?
   const ret = _defaultRetire();
@@ -12362,6 +12377,137 @@ function _dcCostCapacityRaw(p, appetiteKey, backdrop) {
   }
   return Object.assign(base, { max: lo, limit: fail.worst });
 }
+// ---- Sense check: what's sensible for you (v2026.12.03.21) -----------------------------------
+// Viability (the tests above) decides. This adds widely used guidelines applied to YOUR projected
+// numbers, each with its reason, a sensible range (most conservative guideline to the middle one)
+// and where your figure sits.
+const DC_FUEL = {
+  ev:     { label: 'Electric', perKm: 1.3, upkeep: 12000, note: 'about 7 km per kWh at Rs 9 per kWh' },
+  petrol: { label: 'Petrol',   perKm: 7.0, upkeep: 20000, note: 'Rs 105 a litre at about 15 km per litre' },
+  diesel: { label: 'Diesel',   perKm: 5.5, upkeep: 22000, note: 'Rs 92 a litre at about 17 km per litre' },
+  cng:    { label: 'CNG',      perKm: 3.5, upkeep: 20000, note: 'Rs 80 a kg at about 23 km per kg' },
+  hybrid: { label: 'Strong hybrid', perKm: 4.6, upkeep: 18000, note: 'Rs 105 a litre at about 23 km per litre' }
+};
+const DC_CAR_INSURANCE = 0.025, DC_CAR_RESIDUAL = 0.35, DC_CAR_YEARS = 8, DC_CAB_PER_KM = 20;
+function _dcRunWith(d, cand) {
+  const own = d.scenarioId || null, keep = state.emis;
+  if (own) state.emis = (state.emis || []).filter(e => !(e && e.fromScenario === own));
+  try { return runProjection({ scenarios: _dcBackdrop(own).concat(cand ? [cand] : []), excludeScenarioIds: own ? [own] : [] }); }
+  finally { state.emis = keep; }
+}
+function _dcCandidate(d, amount) {
+  const p = d.params || {};
+  if (p.purchaseKind === 'monthly' || p.purchaseKind === 'oneoff') { const c = _dcCostScenario(p, amount); c.id = '__dcsense__'; return c; }
+  if (p.purchaseKind === 'invest') return { id: '__dcsense__', type: 'revise', enabled: true, name: 'SIP', params: { changes: [{ target: 'invest', id: p.instrumentId, from: p.month, newAmount: amount }] } };
+  const cost = Number(p.cost) || 0, share = cost > 0 ? Math.min(1, _dcDown(p) / cost) : 0.2;
+  return { id: '__dcsense__', type: 'house', enabled: true, name: d.name || 'Purchase', params: Object.assign({}, p, { cost: amount, downMode: 'amt', downAmount: Math.round(amount * share) }) };
+}
+// Largest amount in [0, hi] for which ok(amount) holds (ok is monotone: true then false).
+function _dcBisect(ok, hi, step) {
+  if (!ok(0)) return 0;
+  let lo = 0; if (ok(hi)) return hi;
+  for (let k = 0; k < 14 && hi - lo > step; k++) { const mid = (lo + hi) / 2; if (ok(mid)) lo = mid; else hi = mid; }
+  return Math.floor(lo / step) * step;
+}
+function _dcSense(d) {
+  const p = d.params || {}, kind = p.purchaseKind || 'car';
+  if (!/^\d{4}-\d{2}$/.test(p.month || '')) return null;
+  return _dcMemoGet('sense|' + JSON.stringify(p) + '|' + (d.scenarioId || ''), () => {
+    const base = _dcRunWith(d, null);
+    const i0 = base.isos.indexOf(p.month); if (i0 < 0) return null;
+    // take-home: average regular monthly income over the 12 months from the start (one-off income left out)
+    let th = 0, cnt = 0; for (let i = i0; i < Math.min(base.isos.length, i0 + 12); i++) { th += (base.totalIncome[i] || 0) - ((base.oneOffIncSeries || [])[i] || 0); cnt++; }
+    th = cnt ? th / cnt : 0;
+    const fi0 = _fiIndex(base);
+    const delayOk = (limitM) => a => { const pr = _dcRunWith(d, _dcCandidate(d, a)); const f = _fiIndex(pr); return fi0 < 0 ? true : (f >= 0 && f - fi0 <= limitM); };
+    const coverOk = (months) => a => { const pr = _dcRunWith(d, _dcCandidate(d, a)); const j0 = pr.isos.indexOf(p.month); if (j0 < 0) return true; const liq = _dcLiquidSeries(pr), lumps = _dcOneOffSeries(pr);
+      for (let i = j0; i < Math.min(pr.isos.length, j0 + months); i++) { if (liq[i] < 6 * Math.max(0, (pr.totalExpense[i] || 0) - (lumps[i] || 0))) return false; } return true; };
+    const rows = []; let mine = 0, unit = '', step = 1000;
+    const emiF = (r, n) => { const m = r / 12; return m > 0 ? m / (1 - Math.pow(1 + m, -n)) : 1 / n; };
+    if (kind === 'car' || kind === 'house' || kind === 'land' || kind === 'other') {
+      mine = Number(p.cost) || 0; step = 10000;
+      const share = mine > 0 ? Math.min(1, _dcDown(p) / mine) : 0.2, rate = Number(p.loanRate) || 0, yrs = Number(p.loanYears) || 0;
+      const hi = Math.max(mine * 3, th * 60);
+      if (kind === 'car') {
+        const F = DC_FUEL[p.fuel || 'ev'] || DC_FUEL.ev, km = Number(p.kmPerMonth) || 800;
+        const fixed = F.upkeep / 12 + F.perKm * km;
+        rows.push({ name: 'Price within half a year\'s take-home', value: 6 * th, why: 'A car loses value from day one; keeping its price in proportion to income stops it eating into everything else.' });
+        const p2 = (0.10 * th - fixed) / (0.8 * emiF(rate || 0.09, 48) + DC_CAR_INSURANCE / 12);
+        rows.push({ name: '20/4/10: running costs within 10% of monthly take-home', value: Math.max(0, p2), why: `EMI (20% down, 4 years) + insurance + upkeep + ${F.label.toLowerCase()} running (${F.note}) at ${km} km a month stay within ${_dcM(0.10 * th)} a month.` });
+        rows.push({ name: 'Financial independence delayed by 6 months at most', value: _dcBisect(delayOk(6), hi, step), why: 'Money spent on a car stops compounding; this is the price at which your independence moves no more than 6 months later.' });
+        rows.push({ name: 'Cash cover stays at 6 months for the next 3 years', value: _dcBisect(coverOk(36), hi, step), why: 'Keeps a full cushion through what is already in your plan after the purchase (a child, other EMIs, big one-offs).' });
+        const interestShare = yrs > 0 ? ((1 - share) * (emiF(rate, yrs * 12) * yrs * 12 - 1)) : 0;   // interest per rupee of price
+        const perRupee = (1 - DC_CAR_RESIDUAL) / (DC_CAR_YEARS * 12) + interestShare / (DC_CAR_YEARS * 12) + DC_CAR_INSURANCE / 12;
+        rows.push({ name: `Owning costs no more per km than cabs (at ${km} km a month)`, value: Math.max(0, (DC_CAB_PER_KM * km - fixed) / perRupee), why: `Over ${DC_CAR_YEARS} years, value lost (to ${Math.round(DC_CAR_RESIDUAL * 100)}%), loan interest, insurance, upkeep and running cost at most about Rs ${DC_CAB_PER_KM} a km, roughly an app cab. At low mileage a costly car never pays back.` });
+      } else if (kind === 'house') {
+        rows.push({ name: 'Price within 5 years of take-home', value: 60 * th, why: 'A common ceiling for a home loan you can carry comfortably.' });
+        rows.push({ name: 'EMI within 35% of monthly take-home', value: yrs > 0 && share < 1 ? 0.35 * th / ((1 - share) * emiF(rate, yrs * 12)) : 60 * th, why: `At your down payment (${Math.round(share * 100)}%), rate and tenure.` });
+        rows.push({ name: 'Financial independence delayed by 2 years at most', value: _dcBisect(delayOk(24), hi, step), why: 'A home is partly an asset, so a longer delay is acceptable than for a car.' });
+        rows.push({ name: 'Cash cover stays at 6 months for the next 3 years', value: _dcBisect(coverOk(36), hi, step), why: 'Keeps a full cushion after the down payment.' });
+      } else if (kind === 'land') {
+        rows.push({ name: 'Price within 2 years of take-home', value: 24 * th, why: 'Land earns nothing while you hold it and is slow to sell, so keep it modest.' });
+        rows.push({ name: 'EMI within 25% of monthly take-home', value: yrs > 0 && share < 1 ? 0.25 * th / ((1 - share) * emiF(rate, yrs * 12)) : 24 * th, why: `At your down payment (${Math.round(share * 100)}%), rate and tenure.` });
+        rows.push({ name: 'Financial independence delayed by 1 year at most', value: _dcBisect(delayOk(12), hi, step), why: 'The money is locked up and earns nothing meanwhile.' });
+        rows.push({ name: 'Cash cover stays at 6 months for the next 3 years', value: _dcBisect(coverOk(36), hi, step), why: 'Keeps a full cushion after the down payment.' });
+      } else {
+        rows.push({ name: 'Price within 3 months of take-home', value: 3 * th, why: 'A sensible ceiling for a discretionary purchase.' });
+        rows.push({ name: 'Financial independence delayed by 3 months at most', value: _dcBisect(delayOk(3), hi, step), why: 'Keeps the long-term cost of the purchase small.' });
+        rows.push({ name: 'Cash cover stays at 6 months for the next 3 years', value: _dcBisect(coverOk(36), hi, step), why: 'Keeps a full cushion after paying for it.' });
+      }
+    } else if (kind === 'monthly') {
+      mine = Number(p.amount) || 0; unit = '/mo'; step = 500;
+      const share = { rent: 0.30, school: 0.15, help: 0.08 }[p.preset] || 0.10;
+      rows.push({ name: `Within ${Math.round(share * 100)}% of monthly take-home`, value: share * th, why: { rent: 'A common rule for rent: about 30% of take-home leaves room for saving and everything else.', school: 'School fees around 10-15% of take-home keep education affordable for the whole schooling.', help: 'Household help is best kept to a small share of take-home.' }[p.preset] || 'A new recurring cost is best kept to a small share of take-home.' });
+      rows.push({ name: 'Financial independence delayed by 6 months at most', value: _dcBisect(delayOk(6), th, step), why: 'A recurring cost compounds against you every month you pay it.' });
+      rows.push({ name: 'Cash cover stays at 6 months for the next 3 years', value: _dcBisect(coverOk(36), th, step), why: 'Including the one-time costs and deposit at the start.' });
+    } else if (kind === 'oneoff') {
+      mine = Number(p.amount) || 0; step = 5000;
+      rows.push({ name: 'Within 5% of a year\'s take-home', value: 0.05 * 12 * th, why: 'A common guide for holidays and other one-off treats each year.' });
+      rows.push({ name: 'Financial independence delayed by 3 months at most', value: _dcBisect(delayOk(3), 24 * th, step), why: 'Money spent now does not compound for later.' });
+      rows.push({ name: 'Cash cover stays at 6 months for the next year', value: _dcBisect(coverOk(12), 24 * th, step), why: 'Keeps a full cushion after paying for it.' });
+    } else if (kind === 'invest') {
+      unit = '/mo'; step = 500;
+      const inv = _dcInvestInstrument(p); const k = inv ? inv.id + '_' + inv.name : null;
+      const cur = k && base.contribPerMonth[k] ? (base.contribPerMonth[k][i0] || 0) : 0;
+      const allC = Object.values(base.contribPerMonth || {}).reduce((t, a) => t + (a[i0] || 0), 0);
+      mine = Number(p.customAmount) > 0 ? Number(p.customAmount) : cur;
+      rows.push({ name: 'Savings rate of 20% (the 50/30/20 rule)', value: Math.max(0, cur + 0.20 * th - allC), why: `All your investing together at 20% of take-home (${_dcM(0.20 * th)} a month); now ${_dcM(allC)}.` });
+      rows.push({ name: 'Savings rate of 30% (for earlier independence)', value: Math.max(0, cur + 0.30 * th - allC), why: 'A higher rate that typically brings financial independence well before 60.' });
+      const fiMine = mine !== cur ? _fiIndex(_dcRunWith(d, _dcCandidate(d, mine))) : fi0;
+      rows.forEach(r => { r.value = Math.max(0, Math.round(r.value / step) * step); });
+      return { kind, unit, mine, rows, range: [rows[0].value, rows[1].value], th, invest: true, fi0, fiMine, isos: base.isos };
+    }
+    rows.forEach(r => { r.value = Math.max(0, Math.floor(r.value / step) * step); });   // rounded down to the question's step
+    const vals = rows.map(r => r.value).sort((a, b) => a - b);
+    const range = [vals[0], vals[Math.floor((vals.length - 1) / 2)]];
+    return { kind, unit, mine, rows, range, th };
+  });
+}
+function _dcSenseCard(d) {
+  let S; try { S = _dcSense(d); } catch (e) { return ''; }
+  if (!S || !S.rows.length) return '';
+  const u = S.unit, fmt = v => _dcM(Math.max(0, v)) + u;
+  const within = S.rows.filter(r => S.mine <= r.value + 0.5).length;
+  let head;
+  if (S.invest) {
+    const fiTxt = (S.fiMine >= 0 && S.fi0 >= 0 && S.fiMine !== S.fi0) ? ` At ${fmt(S.mine)}, independence comes ${Math.abs(S.fiMine - S.fi0) >= 12 ? Math.round(Math.abs(S.fiMine - S.fi0) / 12) + ' year(s)' : Math.abs(S.fiMine - S.fi0) + ' month(s)'} ${S.fiMine < S.fi0 ? 'earlier' : 'later'} than with your current SIP.` : '';
+    head = `<div style="font-size:15px;line-height:1.5;">Sensible SIP for this investment: <strong>${fmt(S.range[0])} – ${fmt(S.range[1])}</strong>${S.mine ? ` (you're looking at ${fmt(S.mine)})` : ''}.${fiTxt}</div>`;
+  } else {
+    head = `<div style="font-size:15px;line-height:1.5;">Sensible range: <strong>${fmt(S.range[0])} – ${fmt(S.range[1])}</strong>${S.mine ? ` (you're considering ${fmt(S.mine)})` : ''}.${S.mine ? ` ${within === S.rows.length ? 'Within every guideline.' : within === 0 ? 'Above every guideline: viable if the tests pass, but on the generous side.' : `Within ${within} of ${S.rows.length} guidelines.`}` : ''}</div>`;
+  }
+  const rows = S.rows.map(r => { const ok = S.mine <= r.value + 0.5;
+    return `<div style="display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:8px 0;border-top:1px solid var(--line);font-size:12.5px;">
+      <span><strong>${escapeHtml(r.name)}</strong></span><span style="font-family:'JetBrains Mono',monospace;white-space:nowrap;">${S.invest ? '' : (S.mine ? (ok ? '✓ ' : '✗ ') : '')}${fmt(r.value)}</span>
+      <span style="grid-column:1 / -1;font-size:11.5px;color:var(--ink-muted);line-height:1.5;">${escapeHtml(r.why)}</span></div>`; }).join('');
+  return `<div class="card" data-dc-sense style="margin-bottom:16px;">
+    <div class="card-head">Sense check · what's sensible for you</div>
+    ${head}
+    <div style="margin-top:8px;">${rows}</div>
+    <div style="font-size:10.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">Widely used guidelines applied to your projected income, plan and scenarios. Take-home is your average regular monthly income over the year from ${escapeHtml(p_month_label(d))}. The tests above decide whether it is viable; this is for choosing well within that. Approximate; a guide, not advice.</div>
+  </div>`;
+}
+function p_month_label(d) { return (d.params && d.params.month) || 'the start'; }
+
 function _dcBuildCostDetail(d) {
   const p = d.params || {}, appetite = d.appetite || 'comfortable', A = DECISION_APPETITES[appetite];
   const res = _dcCostCapacity(p, appetite);
@@ -13195,6 +13341,8 @@ function _dcPaintEditor() {
     <div class="field"><label>Loan tenure (years)</label><input type="number" data-dcp="loanYears" min="0" max="30" step="1" value="${Number(p.loanYears)||0}" /></div>
     <div class="field"><label>Loan rate (% p.a.)</label><input type="number" data-dcp="loanRate" min="0" max="30" step="0.05" value="${(((Number(p.loanRate)||0)*100).toFixed(2))}" /></div>
     <div class="field"><label>Earliest month you'd consider</label><input type="month" data-dcp="month" value="${p.month||''}" /></div>
+    ${kind === 'car' ? `<div class="field"><label>Fuel type</label><select data-dcp="fuel">${Object.keys(DC_FUEL).map(f => `<option value="${f}" ${f === (p.fuel || 'ev') ? 'selected' : ''}>${DC_FUEL[f].label}</option>`).join('')}</select></div>
+    <div class="field"><label>Expected driving <span class="opt">km a month</span></label><input type="number" data-dcp="kmPerMonth" min="0" step="50" value="${Number(p.kmPerMonth) || 800}" /></div>` : ''}
     <div class="field"><label>How much risk will you carry?</label>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
         ${Object.keys(DECISION_APPETITES).map(k => `<button type="button" class="btn ${k===_dcDraft.appetite?'':'ghost'}" data-dca="${k}" style="font-size:12px;padding:6px 12px;">${DECISION_APPETITES[k].name}</button>`).join('')}
@@ -13634,8 +13782,8 @@ function _askAboutScenario(scId) {
 }
 
 function _dcBuildDetail(d) {
-  if (d.params && d.params.purchaseKind === 'invest') return _dcBuildInvestDetail(d);
-  if (d.params && (d.params.purchaseKind === 'monthly' || d.params.purchaseKind === 'oneoff')) return _dcBuildCostDetail(d);
+  if (d.params && d.params.purchaseKind === 'invest') return _dcBuildInvestDetail(d) + _dcSenseCard(d);
+  if (d.params && (d.params.purchaseKind === 'monthly' || d.params.purchaseKind === 'oneoff')) return _dcBuildCostDetail(d) + _dcSenseCard(d);
   const p = d.params || {};
   const kind = DECISION_KINDS[p.purchaseKind] || DECISION_KINDS.other;
   const appetite = d.appetite || 'comfortable';
@@ -13711,6 +13859,7 @@ function _dcBuildDetail(d) {
     html += `<div class="card" style="margin-bottom:16px;"><div class="card-head">Your limit in ${escapeHtml(askedLabel)} · ${escapeHtml(appName)}</div>${limBody}</div>`;
   }
   try { html += _dcDownPaymentCard(d, appetite, askedLabel); } catch (e) { /* never block the answer */ }
+  try { html += _dcSenseCard(d); } catch (e) { /* never block the answer */ }
 
   // ---------- the four tests
   html += `<div class="card" style="margin-bottom:16px;"><div class="card-head">Why — the four tests · ${A.name} · buying in ${askedLabel}</div>
