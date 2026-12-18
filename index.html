@@ -2409,7 +2409,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.23';
+const APP_VERSION = '2026.12.03.24';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -12447,6 +12447,34 @@ function _dcSense(d) {
     const delayOk = (limitM) => a => { const pr = _dcRunWith(d, _dcCandidate(d, a)); const f = _fiIndex(pr); return fi0 < 0 ? true : (f >= 0 && f - fi0 <= limitM); };
     const coverOk = (months) => a => { const pr = _dcRunWith(d, _dcCandidate(d, a)); const j0 = pr.isos.indexOf(p.month); if (j0 < 0) return true; const liq = _dcLiquidSeries(pr), lumps = _dcOneOffSeries(pr);
       for (let i = j0; i < Math.min(pr.isos.length, j0 + months); i++) { if (liq[i] < 6 * Math.max(0, (pr.totalExpense[i] || 0) - (lumps[i] || 0))) return false; } return true; };
+    // Contingency (v2026.12.03.24): one salary stops (the smaller by default) from the start until
+    // the loan ends (36 months for a monthly cost); SIPs pause and discretionary spending is cut
+    // by 30%; the remaining income must still cover spending and every EMI each month, without
+    // touching savings.
+    const discKeys = getExpenseCats().filter(c => /dining|entertain|shopping|personal|subscri|misc/i.test(c.label + ' ' + c.key)).map(c => c.key);
+    const purchaseKind = ['car', 'house', 'land', 'other'].includes(kind);
+    const contMonths = purchaseKind && Number(p.loanYears) > 0 ? Number(p.loanYears) * 12 : 36;
+    const contWhoFor = pr => {
+      if (p.contWho === 'p1' || p.contWho === 'p2') return p.contWho;
+      const j0 = pr.isos.indexOf(p.month); let a = 0, b = 0;
+      for (let i = j0; i >= 0 && i < Math.min(pr.isos.length, j0 + contMonths); i++) { a += (pr.p1Series || [])[i] || 0; b += (pr.p2Series || [])[i] || 0; }
+      return b > 0 && b <= a ? 'p2' : 'p1';
+    };
+    const contOk = a => { const pr = _dcRunWith(d, _dcCandidate(d, a)); const j0 = pr.isos.indexOf(p.month); if (j0 < 0) return true;
+      const lumps = _dcOneOffSeries(pr), lost = contWhoFor(pr) === 'p2' ? (pr.p2Series || []) : (pr.p1Series || []);
+      for (let i = j0; i < Math.min(pr.isos.length, j0 + contMonths); i++) {
+        const income = (pr.totalIncome[i] || 0) - ((pr.oneOffIncSeries || [])[i] || 0) - (lost[i] || 0);
+        const disc = discKeys.reduce((t, k) => t + (((pr.expCategorySeries || {})[k] || [])[i] || 0), 0);
+        if (income < (pr.totalExpense[i] || 0) - (lumps[i] || 0) - 0.3 * disc) return false;
+      }
+      return true; };
+    const contRow = (hiC, stepC) => {
+      if (state.mode !== 'partner') return null;
+      const who = contWhoFor(base), name = who === 'p2' ? (state.p2Name || 'Your partner') : (state.p1Name || 'You'), other = who === 'p2' ? (state.p1Name || 'you') : (state.p2Name || 'your partner');
+      const v = _dcBisect(contOk, hiC, stepC), none = v === 0 && !contOk(0);
+      return { name: `Contingency: still affordable if ${name} stops earning`, value: v,
+        why: `If ${name}'s salary stops from ${p.month} for ${contMonths} months${purchaseKind && Number(p.loanYears) > 0 ? ' (until the loan ends)' : ''}, with SIPs paused and dining, shopping, subscriptions and miscellaneous cut by 30%, ${other}'s income still covers spending and every EMI each month, without touching savings.${none ? ' Even without this, one income would not cover your spending then: you would be drawing on savings.' : ''}` };
+    };
     const rows = []; let mine = 0, unit = '', step = 1000;
     const emiF = (r, n) => { const m = r / 12; return m > 0 ? m / (1 - Math.pow(1 + m, -n)) : 1 / n; };
     if (kind === 'car' || kind === 'house' || kind === 'land' || kind === 'other') {
@@ -12468,11 +12496,13 @@ function _dcSense(d) {
         rows.push({ name: 'Price within 3 months of take-home', value: 3 * th, why: 'A sensible ceiling for a discretionary purchase.' });
         rows.push({ name: 'Financial independence delayed by 3 months at most', value: _dcBisect(delayOk(3), hi, step), why: 'Keeps the long-term cost of the purchase small.' });
       }
+      { const c = contRow(hi, step); if (c) rows.push(c); }
     } else if (kind === 'monthly') {
       mine = Number(p.amount) || 0; unit = '/mo'; step = 500;
       const share = { rent: 0.30, school: 0.15, help: 0.08 }[p.preset] || 0.10;
       rows.push({ name: `Within ${Math.round(share * 100)}% of monthly take-home`, value: share * th, why: { rent: 'A common rule for rent: about 30% of take-home leaves room for saving and everything else.', school: 'School fees around 10-15% of take-home keep education affordable for the whole schooling.', help: 'Household help is best kept to a small share of take-home.' }[p.preset] || 'A new recurring cost is best kept to a small share of take-home.' });
       rows.push({ name: 'Financial independence delayed by 6 months at most', value: _dcBisect(delayOk(6), th, step), why: 'A recurring cost compounds against you every month you pay it.' });
+      { const c = contRow(th, step); if (c) rows.push(c); }
     } else if (kind === 'oneoff') {
       mine = Number(p.amount) || 0; step = 5000;
       rows.push({ name: 'Within 5% of a year\'s take-home', value: 0.05 * 12 * th, why: 'A common guide for holidays and other one-off treats each year.' });
@@ -12559,13 +12589,17 @@ function _dcFuture(d) {
     const yrs = Array.from(new Set([first, 5, 8])).sort((x, y) => x - y);
     const pts = yrs.map(y => ({ y, i: i0 + y * 12 - 1, label: y + ' year' + (y === 1 ? '' : 's') + ' on' + (loanY > 0 && y === loanY ? ' · loan ends' : '') })).filter(x => x.i < base.isos.length);
     const rows = pts.map(x => ({ label: x.label, iso: base.isos[x.i], nwMine: nwM[x.i], nwAlt: nwA[x.i], freeMine: avgFree(mineRun, lM, x.i - 11, x.i + 1), freeAlt: avgFree(altRun, lA, x.i - 11, x.i + 1) }));
+    // ten years on: the single long-term line (v2026.12.03.24)
+    const t10 = Math.min(base.isos.length - 1, i0 + 119);
+    const g = Number(state.expenseGrowthRate) || 0.06, yrs10 = (t10 - Math.max(0, base.isos.indexOf(_nowYMkey()))) / 12;
+    const ten = { iso: base.isos[t10], dent: nwA[t10] - nwM[t10], alt: nwA[t10], todays: (nwA[t10] - nwM[t10]) / Math.pow(1 + g, Math.max(0, yrs10)) };
     let low = null; for (let i = i0; i < Math.min(mineRun.isos.length, i0 + 36); i++) { const normal = Math.max(1, (mineRun.totalExpense[i] || 0) - (lM[i] || 0)), m = liqM[i] / normal; if (!low || m < low.months) low = { months: m, iso: mineRun.isos[i] }; }
     const fiM = _fiIndex(mineRun), fiA = _fiIndex(altRun);
     const overlaps = [], seen = new Set();
     (mineRun.scenarioBreakdowns || []).forEach(b => { if (b.scenarioId === '__dcsense__' || seen.has(b.scenarioId)) return; let f0 = -1;
       (b.rows || []).filter(r => r.kind === 'expense').forEach(r => { const f = (r.values || []).findIndex(x => x > 0); if (f >= 0 && (f0 < 0 || f < f0)) f0 = f; });
       if (f0 > i0 - 1 && f0 < i0 + 36) { seen.add(b.scenarioId); overlaps.push({ name: b.scenarioName, iso: mineRun.isos[f0] }); } });
-    return { S, rows, low, altIsSensible, sensible, fiM: fiM >= 0 ? mineRun.isos[fiM] : null, fiA: fiA >= 0 ? altRun.isos[fiA] : null, fiDiff: fiM >= 0 && fiA >= 0 ? fiM - fiA : null,
+    return { S, rows, ten, low, altIsSensible, sensible, fiM: fiM >= 0 ? mineRun.isos[fiM] : null, fiA: fiA >= 0 ? altRun.isos[fiA] : null, fiDiff: fiM >= 0 && fiA >= 0 ? fiM - fiA : null,
       firstYearLess: avgFree(base, lB, i0, i0 + 12) - avgFree(mineRun, lM, i0, i0 + 12), overlaps: overlaps.sort((a, b) => a.iso < b.iso ? -1 : 1).slice(0, 4) };
   });
 }
@@ -12574,7 +12608,7 @@ function _dcFutureCard(d) {
   if (!F) return '';
   const S = F.S, u = S.unit;
   const ageOf = iso => iso && typeof _ageAtMonth === 'function' ? _ageAtMonth(1, iso) : null;
-  const altName = F.altIsSensible ? `sensible choice (${_dcM(F.sensible)}${u})` : 'not doing it';
+  const altName = F.altIsSensible ? 'sensible choice' : 'not doing it';
   const altHead = F.altIsSensible ? `Sensible choice<div style="font-weight:400;">${_dcM(F.sensible)}${u}</div>` : `Without it<div style="font-weight:400;">within the sensible range</div>`;
   const fiTxt = F.fiM && F.fiA ? (F.fiDiff === 0 ? `Financial independence: ${escapeHtml(F.fiM)} (age ${ageOf(F.fiM)}), the same as with the ${altName}.` : `Financial independence: ${escapeHtml(F.fiM)} (age ${ageOf(F.fiM)}) with your choice, ${escapeHtml(F.fiA)} (age ${ageOf(F.fiA)}) with the ${altName}: ${Math.abs(F.fiDiff)} month${Math.abs(F.fiDiff) === 1 ? '' : 's'} ${F.fiDiff > 0 ? 'later' : 'earlier'}.`) : 'Financial independence is not reached within your plan in either case.';
   const near = [
@@ -12582,20 +12616,23 @@ function _dcFutureCard(d) {
     F.low ? `Lowest emergency cover in the next 3 years: <strong>${F.low.months.toFixed(1)} months</strong> (${escapeHtml(F.low.iso)}).` : '',
     F.overlaps.length ? `It overlaps with: ${F.overlaps.map(o => escapeHtml(o.name) + ' (' + escapeHtml(o.iso) + ')').join(', ')}.` : ''
   ].filter(Boolean).map(t => `<li>${t}</li>`).join('');
-  const td = (v, extra) => `<td style="padding:6px;text-align:right;${extra || ''}">${v}</td>`;
+  const td = (v, extra) => `<td style="padding:6px;text-align:right !important;font-family:'JetBrains Mono',monospace;white-space:nowrap;${extra || ''}">${v}</td>`;
   const rows = F.rows.map(r => `<tr style="border-top:1px solid var(--line);"><td style="padding:6px;white-space:nowrap;">${escapeHtml(r.label)}<div style="font-size:10.5px;color:var(--ink-muted);">${escapeHtml(r.iso)}</div></td>
       ${td(_dcM(r.nwMine))}${td(_dcM(r.nwAlt), 'color:var(--ink-dim);')}${td(_dcM(r.freeMine))}${td(_dcM(r.freeAlt), 'color:var(--ink-dim);')}</tr>`).join('');
   return `<div class="card" data-dc-future style="margin-bottom:16px;">
     <div class="card-head">What this choice changes · now and later</div>
     <div style="font-size:12.5px;font-weight:600;margin-bottom:4px;">Near term</div>
     <ul style="font-size:12.5px;line-height:1.7;margin:0 0 10px 18px;padding:0;">${near}</ul>
-    <div style="font-size:12.5px;font-weight:600;margin-bottom:4px;">Long term: your choice (${_dcM(S.mine)}${u}) vs the ${altName}</div>
-    <div style="font-size:12.5px;line-height:1.6;margin-bottom:8px;">${fiTxt}</div>
-    <div style="overflow-x:auto;"><table data-dc-future-table style="width:100%;border-collapse:collapse;font-size:12px;"><thead>
-      <tr style="color:var(--ink-muted);font-size:10.5px;text-align:right;"><th></th><th colspan="2" style="padding:4px 6px;text-align:center;border-bottom:1px solid var(--line);">Net worth</th><th colspan="2" style="padding:4px 6px;text-align:center;border-bottom:1px solid var(--line);">Free each month</th></tr>
-      <tr style="color:var(--ink-muted);font-size:10.5px;text-align:right;"><th style="padding:4px 6px;text-align:left;">When</th><th style="padding:4px 6px;">Your choice<div style="font-weight:400;">${_dcM(S.mine)}${u}</div></th><th style="padding:4px 6px;">${altHead}</th><th style="padding:4px 6px;">Your choice</th><th style="padding:4px 6px;">${F.altIsSensible ? 'Sensible choice' : 'Without it'}</th></tr>
-    </thead><tbody>${rows}</tbody></table></div>
-    <div style="font-size:10.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">Your plan with every switched-on scenario. The sensible choice is the top of the sensible range above. "Free each month" = average over that year of what is left after spending, EMIs and every SIP (one-off costs left out). Amounts are in the rupees of each year.</div>
+    <div style="font-size:12.5px;font-weight:600;margin-bottom:4px;">Long term</div>
+    <div data-dc-longterm style="font-size:12.5px;line-height:1.65;">${(() => {
+      const T = F.ten, pctv = T.alt > 0 ? T.dent / T.alt * 100 : 0, size = pctv < 2 ? 'a small dent' : pctv < 5 ? 'a moderate dent' : 'a significant dent';
+      const vs = F.altIsSensible ? `the sensible choice of ${_dcM(F.sensible)}${u}` : 'not doing it';
+      const head = Math.abs(T.dent) < 1000 ? `In 10 years (${escapeHtml(T.iso)}), your net worth ends up about the same as with ${vs}.`
+        : T.dent > 0 ? `In 10 years (${escapeHtml(T.iso)}), your choice leaves net worth about <strong>${_dcM(T.dent)} lower</strong> than ${vs} (${_dcM(T.todays)} in today's money, ${pctv.toFixed(1)}% of it): <strong>${size}</strong>.`
+        : `In 10 years (${escapeHtml(T.iso)}), your choice leaves net worth about <strong>${_dcM(-T.dent)} higher</strong> than ${vs}.`;
+      return head + ' ' + fiTxt;
+    })()}</div>
+    <div style="font-size:10.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">Your plan with every switched-on scenario. The sensible choice is the top of the sensible range above.</div>
   </div>`;
 }
 function p_month_label(d) { return (d.params && d.params.month) || 'the start'; }
@@ -13398,7 +13435,8 @@ function _dcPaintEditor() {
     <div class="field"><label>One-time costs at the start <span class="opt">brokerage, moving, setup</span></label><input type="number" data-dcp="upfront" min="0" step="1000" value="${Number(p.upfront) || 0}" /></div>
     <div class="field"><label>Refundable deposit <span class="opt">security deposit; stays yours</span></label><input type="number" data-dcp="deposit" min="0" step="1000" value="${Number(p.deposit) || 0}" /></div>
     <div class="field"><label>Deposit back in <span class="opt">optional</span></label><input type="month" data-dcp="depositBack" value="${p.depositBack || ''}" /></div>
-    <div class="field"><label>A monthly amount to check <span class="opt">optional</span></label><input type="number" data-dcp="amount" min="0" step="500" value="${Number(p.amount) || ''}" placeholder="e.g. 55000" /></div>` : `
+    <div class="field"><label>A monthly amount to check <span class="opt">optional</span></label><input type="number" data-dcp="amount" min="0" step="500" value="${Number(p.amount) || ''}" placeholder="e.g. 55000" /></div>
+    ${state.mode === 'partner' ? `<div class="field"><label>Contingency: who might stop earning? <span class="opt">for the sense check</span></label><select data-dcp="contWho"><option value="lower" ${!p.contWho || p.contWho === 'lower' ? 'selected' : ''}>Whoever earns less</option><option value="p1" ${p.contWho === 'p1' ? 'selected' : ''}>${escapeHtml(state.p1Name || 'Me')}</option><option value="p2" ${p.contWho === 'p2' ? 'selected' : ''}>${escapeHtml(state.p2Name || 'Partner')}</option></select></div>` : ''}` : `
     <div class="field"><label>Name it</label><input type="text" data-dcp-text="label" value="${escapeHtml(p.label || '')}" placeholder="e.g. Japan trip, wedding gift" /></div>
     <div class="field"><label>In which month?</label><input type="month" data-dcp="month" value="${p.month || ''}" /></div>
     <div class="field"><label>An amount to check <span class="opt">optional</span></label><input type="number" data-dcp="amount" min="0" step="5000" value="${Number(p.amount) || ''}" placeholder="e.g. 250000" /></div>`) + appetiteField(costRules);
@@ -13433,6 +13471,7 @@ function _dcPaintEditor() {
     <div class="field"><label>Loan tenure (years)</label><input type="number" data-dcp="loanYears" min="0" max="30" step="1" value="${Number(p.loanYears)||0}" /></div>
     <div class="field"><label>Loan rate (% p.a.)</label><input type="number" data-dcp="loanRate" min="0" max="30" step="0.05" value="${(((Number(p.loanRate)||0)*100).toFixed(2))}" /></div>
     <div class="field"><label>Earliest month you'd consider</label><input type="month" data-dcp="month" value="${p.month||''}" /></div>
+    ${state.mode === 'partner' ? `<div class="field"><label>Contingency: who might stop earning? <span class="opt">for the sense check</span></label><select data-dcp="contWho"><option value="lower" ${!p.contWho || p.contWho === 'lower' ? 'selected' : ''}>Whoever earns less</option><option value="p1" ${p.contWho === 'p1' ? 'selected' : ''}>${escapeHtml(state.p1Name || 'Me')}</option><option value="p2" ${p.contWho === 'p2' ? 'selected' : ''}>${escapeHtml(state.p2Name || 'Partner')}</option></select></div>` : ''}
     ${kind === 'car' ? `<div class="field"><label>Fuel type</label><select data-dcp="fuel">${Object.keys(DC_FUEL).map(f => `<option value="${f}" ${f === (p.fuel || 'ev') ? 'selected' : ''}>${DC_FUEL[f].label}</option>`).join('')}</select></div>
     <div class="field"><label>Weekday driving <span class="opt">km a day (round trip) × days a week</span></label><div style="display:flex;gap:6px;"><input type="number" data-dcp="useDailyKm" min="0" step="5" value="${p.useDailyKm ?? DC_USAGE_DEFAULTS.useDailyKm}" /><input type="number" data-dcp="useDaysWeek" min="0" max="7" step="1" value="${p.useDaysWeek ?? DC_USAGE_DEFAULTS.useDaysWeek}" /></div></div>
     <div class="field"><label>Weekend and errands <span class="opt">km a week</span></label><input type="number" data-dcp="useWeekendKm" min="0" step="10" value="${p.useWeekendKm ?? DC_USAGE_DEFAULTS.useWeekendKm}" /></div>
