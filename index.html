@@ -2409,7 +2409,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.24';
+const APP_VERSION = '2026.12.03.25';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -12472,7 +12472,7 @@ function _dcSense(d) {
       if (state.mode !== 'partner') return null;
       const who = contWhoFor(base), name = who === 'p2' ? (state.p2Name || 'Your partner') : (state.p1Name || 'You'), other = who === 'p2' ? (state.p1Name || 'you') : (state.p2Name || 'your partner');
       const v = _dcBisect(contOk, hiC, stepC), none = v === 0 && !contOk(0);
-      return { name: `Contingency: still affordable if ${name} stops earning`, value: v,
+      return { id: 'contingency', name: `Contingency: still affordable if ${name} stops earning`, value: v,
         why: `If ${name}'s salary stops from ${p.month} for ${contMonths} months${purchaseKind && Number(p.loanYears) > 0 ? ' (until the loan ends)' : ''}, with SIPs paused and dining, shopping, subscriptions and miscellaneous cut by 30%, ${other}'s income still covers spending and every EMI each month, without touching savings.${none ? ' Even without this, one income would not cover your spending then: you would be drawing on savings.' : ''}` };
     };
     const rows = []; let mine = 0, unit = '', step = 1000;
@@ -12482,31 +12482,25 @@ function _dcSense(d) {
       const share = mine > 0 ? Math.min(1, _dcDown(p) / mine) : 0.2, rate = Number(p.loanRate) || 0, yrs = Number(p.loanYears) || 0;
       const hi = Math.max(mine * 3, th * 60);
       if (kind === 'car') {
-        rows.push({ name: 'Price within half a year\'s take-home', value: 6 * th, why: 'A car loses value from day one; keeping its price in proportion to income stops it eating into everything else.' });
-        rows.push({ name: 'Financial independence delayed by 6 months at most', value: _dcBisect(delayOk(6), hi, step), why: 'Money spent on a car stops compounding; this is the price at which your independence moves no more than 6 months later.' });
+        rows.push({ id: 'takehome', name: 'Price within half a year\'s take-home', value: 6 * th, why: 'A car loses value from day one; keeping its price in proportion to income stops it eating into everything else.' });
         const O = _dcOwnership(p, mine);
-        rows.push({ name: `Usage-based ideal: owning costs no more than going without (${Math.round(O.U.total)} km a month)`, value: O.ideal, why: `At your usage, cabs and outstation trips would cost about ${_dcM(O.without)} a month. Up to this price, owning this ${O.F.label.toLowerCase()} car costs no more than that over ${DC_CAR_YEARS} years.`, own: O });
+        rows.push({ id: 'usage', name: `Usage-based ideal: owning costs no more than going without (${Math.round(O.U.total)} km a month)`, value: O.ideal, why: `At your usage, cabs and outstation trips would cost about ${_dcM(O.without)} a month. Up to this price, owning this ${O.F.label.toLowerCase()} car costs no more than that over ${DC_CAR_YEARS} years.`, own: O });
       } else if (kind === 'house') {
-        rows.push({ name: 'Price within 5 years of take-home', value: 60 * th, why: 'A common ceiling for a home loan you can carry comfortably.' });
-        rows.push({ name: 'Financial independence delayed by 2 years at most', value: _dcBisect(delayOk(24), hi, step), why: 'A home is partly an asset, so a longer delay is acceptable than for a car.' });
+        rows.push({ id: 'takehome', name: 'Price within 5 years of take-home', value: 60 * th, why: 'A common ceiling for a home loan you can carry comfortably.' });
       } else if (kind === 'land') {
-        rows.push({ name: 'Price within 2 years of take-home', value: 24 * th, why: 'Land earns nothing while you hold it and is slow to sell, so keep it modest.' });
-        rows.push({ name: 'Financial independence delayed by 1 year at most', value: _dcBisect(delayOk(12), hi, step), why: 'The money is locked up and earns nothing meanwhile.' });
+        rows.push({ id: 'takehome', name: 'Price within 2 years of take-home', value: 24 * th, why: 'Land earns nothing while you hold it and is slow to sell, so keep it modest.' });
       } else {
-        rows.push({ name: 'Price within 3 months of take-home', value: 3 * th, why: 'A sensible ceiling for a discretionary purchase.' });
-        rows.push({ name: 'Financial independence delayed by 3 months at most', value: _dcBisect(delayOk(3), hi, step), why: 'Keeps the long-term cost of the purchase small.' });
+        rows.push({ id: 'takehome', name: 'Price within 3 months of take-home', value: 3 * th, why: 'A sensible ceiling for a discretionary purchase.' });
       }
       { const c = contRow(hi, step); if (c) rows.push(c); }
     } else if (kind === 'monthly') {
       mine = Number(p.amount) || 0; unit = '/mo'; step = 500;
       const share = { rent: 0.30, school: 0.15, help: 0.08 }[p.preset] || 0.10;
-      rows.push({ name: `Within ${Math.round(share * 100)}% of monthly take-home`, value: share * th, why: { rent: 'A common rule for rent: about 30% of take-home leaves room for saving and everything else.', school: 'School fees around 10-15% of take-home keep education affordable for the whole schooling.', help: 'Household help is best kept to a small share of take-home.' }[p.preset] || 'A new recurring cost is best kept to a small share of take-home.' });
-      rows.push({ name: 'Financial independence delayed by 6 months at most', value: _dcBisect(delayOk(6), th, step), why: 'A recurring cost compounds against you every month you pay it.' });
+      rows.push({ id: 'takehome', name: `Within ${Math.round(share * 100)}% of monthly take-home`, value: share * th, why: { rent: 'A common rule for rent: about 30% of take-home leaves room for saving and everything else.', school: 'School fees around 10-15% of take-home keep education affordable for the whole schooling.', help: 'Household help is best kept to a small share of take-home.' }[p.preset] || 'A new recurring cost is best kept to a small share of take-home.' });
       { const c = contRow(th, step); if (c) rows.push(c); }
     } else if (kind === 'oneoff') {
       mine = Number(p.amount) || 0; step = 5000;
-      rows.push({ name: 'Within 5% of a year\'s take-home', value: 0.05 * 12 * th, why: 'A common guide for holidays and other one-off treats each year.' });
-      rows.push({ name: 'Financial independence delayed by 3 months at most', value: _dcBisect(delayOk(3), 24 * th, step), why: 'Money spent now does not compound for later.' });
+      rows.push({ id: 'takehome', name: 'Within 5% of a year\'s take-home', value: 0.05 * 12 * th, why: 'A common guide for holidays and other one-off treats each year.' });
     } else if (kind === 'invest') {
       unit = '/mo'; step = 500;
       const inv = _dcInvestInstrument(p); const k = inv ? inv.id + '_' + inv.name : null;
@@ -12521,8 +12515,15 @@ function _dcSense(d) {
     }
     rows.forEach(r => { r.value = Math.max(0, Math.floor(r.value / step) * step); });   // rounded down to the question's step
     const vals = rows.map(r => r.value).sort((a, b) => a - b);
-    const range = vals.length <= 2 ? [vals[0], vals[vals.length - 1]] : [vals[0], vals[Math.floor((vals.length - 1) / 2)]];
-    return { kind, unit, mine, rows, range, th };
+    const range = [vals[0], vals[vals.length - 1]];
+    // Weighted sensible amount (v2026.12.03.25): car = usage 50%, half a year's take-home 40%,
+    // contingency 10%; other purchases and monthly costs = take-home guideline 80%, contingency
+    // 20%; one-time spend = its one guideline. Missing rows (solo: no contingency) re-weight.
+    const W = kind === 'car' ? { usage: 0.5, takehome: 0.4, contingency: 0.1 } : { takehome: 0.8, contingency: 0.2 };
+    let wsum = 0, acc = 0; rows.forEach(r => { r.weight = W[r.id] || 0; wsum += r.weight; acc += r.weight * r.value; });
+    rows.forEach(r => { r.weight = wsum > 0 ? r.weight / wsum : 0; });
+    const sensible = wsum > 0 ? Math.floor((acc / wsum) / step) * step : vals[0];
+    return { kind, unit, mine, rows, range, th, sensible };
   });
 }
 function _dcSenseCard(d) {
@@ -12535,11 +12536,13 @@ function _dcSenseCard(d) {
     const fiTxt = (S.fiMine >= 0 && S.fi0 >= 0 && S.fiMine !== S.fi0) ? ` At ${fmt(S.mine)}, independence comes ${Math.abs(S.fiMine - S.fi0) >= 12 ? Math.round(Math.abs(S.fiMine - S.fi0) / 12) + ' year(s)' : Math.abs(S.fiMine - S.fi0) + ' month(s)'} ${S.fiMine < S.fi0 ? 'earlier' : 'later'} than with your current SIP.` : '';
     head = `<div style="font-size:15px;line-height:1.5;">Sensible SIP for this investment: <strong>${fmt(S.range[0])} – ${fmt(S.range[1])}</strong>${S.mine ? ` (you're looking at ${fmt(S.mine)})` : ''}.${fiTxt}</div>`;
   } else {
-    head = `<div style="font-size:15px;line-height:1.5;">Sensible range: <strong>${fmt(S.range[0])} – ${fmt(S.range[1])}</strong>${S.mine ? ` (you're considering ${fmt(S.mine)})` : ''}.${S.mine ? ` ${within === S.rows.length ? 'Within every guideline.' : within === 0 ? 'Above every guideline: viable if the tests pass, but on the generous side.' : `Within ${within} of ${S.rows.length} guidelines.`}` : ''}</div>`;
+    const gap = S.mine - S.sensible;
+    head = `<div style="font-size:15px;line-height:1.5;">Sensible amount: <strong>${fmt(S.sensible)}</strong>${S.mine ? ` (you're considering ${fmt(S.mine)}${Math.abs(gap) >= 1 ? ', ' + _dcM(Math.abs(gap)) + u + (gap > 0 ? ' above it' : ' below it') : ''})` : ''}.</div>
+      <div style="font-size:11.5px;color:var(--ink-muted);margin-top:2px;">A weighted blend of the guidelines below (weights shown); each one's own figure ranges from ${fmt(S.range[0])} to ${fmt(S.range[1])}.</div>`;
   }
   const rows = S.rows.map(r => { const ok = S.mine <= r.value + 0.5;
     return `<div style="display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:8px 0;border-top:1px solid var(--line);font-size:12.5px;">
-      <span><strong>${escapeHtml(r.name)}</strong></span><span style="font-family:'JetBrains Mono',monospace;white-space:nowrap;">${S.invest ? '' : (S.mine ? (ok ? '✓ ' : '✗ ') : '')}${fmt(r.value)}</span>
+      <span><strong>${escapeHtml(r.name)}</strong>${r.weight != null && !S.invest ? ` <span style="font-size:10.5px;color:var(--ink-muted);font-weight:400;">· weight ${Math.round(r.weight * 100)}%</span>` : ''}</span><span style="font-family:'JetBrains Mono',monospace;white-space:nowrap;">${S.invest ? '' : (S.mine ? (ok ? '✓ ' : '✗ ') : '')}${fmt(r.value)}</span>
       <span style="grid-column:1 / -1;font-size:11.5px;color:var(--ink-muted);line-height:1.5;">${escapeHtml(r.why)}</span>${r.own ? _dcOwnDetails(r.own, S.mine) : ''}</div>`; }).join('');
   return `<div class="card" data-dc-sense style="margin-bottom:16px;">
     <div class="card-head">Sense check · what's sensible for you</div>
@@ -12577,7 +12580,7 @@ function _dcFuture(d) {
     const i0 = base.isos.indexOf(p.month); if (i0 < 0) return null;
     // compared with the sensible choice (top of the sensible range), or with not doing it when
     // your figure is already within the range (v2026.12.03.23)
-    const sensible = S.range[1];
+    const sensible = S.invest ? S.range[1] : S.sensible;
     const altIsSensible = !S.invest && S.mine > sensible + 0.5 && sensible > 0;
     const altRun = altIsSensible ? _dcRunWith(d, _dcCandidate(d, sensible)) : base;
     const lB = _dcOneOffSeries(base), lM = _dcOneOffSeries(mineRun), lA = _dcOneOffSeries(altRun), liqM = _dcLiquidSeries(mineRun);
@@ -12632,7 +12635,7 @@ function _dcFutureCard(d) {
         : `In 10 years (${escapeHtml(T.iso)}), your choice leaves net worth about <strong>${_dcM(-T.dent)} higher</strong> than ${vs}.`;
       return head + ' ' + fiTxt;
     })()}</div>
-    <div style="font-size:10.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">Your plan with every switched-on scenario. The sensible choice is the top of the sensible range above.</div>
+    <div style="font-size:10.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">Your plan with every switched-on scenario. The sensible choice is the sensible amount above.</div>
   </div>`;
 }
 function p_month_label(d) { return (d.params && d.params.month) || 'the start'; }
@@ -13993,8 +13996,6 @@ function _dcBuildDetail(d) {
     html += `<div class="card" style="margin-bottom:16px;"><div class="card-head">Your limit in ${escapeHtml(askedLabel)} · ${escapeHtml(appName)}</div>${limBody}</div>`;
   }
   try { html += _dcDownPaymentCard(d, appetite, askedLabel); } catch (e) { /* never block the answer */ }
-  try { html += _dcSenseCard(d); } catch (e) { /* never block the answer */ }
-  try { html += _dcFutureCard(d); } catch (e) { /* never block the answer */ }
 
   // ---------- the four tests
   html += `<div class="card" style="margin-bottom:16px;"><div class="card-head">Why — the four tests · ${A.name} · buying in ${askedLabel}</div>
@@ -14028,6 +14029,9 @@ function _dcBuildDetail(d) {
     <div style="font-size:11.5px;color:var(--ink-muted);margin-top:10px;line-height:1.6;">This page can tell you whether the numbers hold. Whether the thing is worth its price is yours to weigh.</div>
   </div>`;
 
+  // v2026.12.03.25: the decision's own calculation first, then the sense check and now-and-later
+  try { html += _dcSenseCard(d); } catch (err) { /* never block the answer */ }
+  try { html += _dcFutureCard(d); } catch (err) { /* never block the answer */ }
   return html;
 }
 
