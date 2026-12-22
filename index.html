@@ -2411,7 +2411,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.26';
+const APP_VERSION = '2026.12.03.27';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -13272,6 +13272,21 @@ function _dcAfterTax(c, years) {
 // Each down payment from 20% (the 20/4/10 rule) to 100%, plus your current one: tests, EMI,
 // interest and Net Worth when the loan ends. Money not put down is assumed invested in the chosen
 // option (after tax) instead of sitting in cash, and stays reachable for cash cover.
+// The places you already keep money (v2026.12.03.27): cash in savings plus each investment you
+// have set up, with your rate, how it is taxed and the matching after-tax rule.
+function _dcMyInstruments() {
+  const out = [{ id: '__cash', name: 'Keep it as cash (savings account)', rate: Number(state.cashRate) || 0.04, pre: Number(state.cashRate) || 0.04, tax: 'slab', note: 'interest taxed yearly at 31.2%', liquid: true }];
+  (state.investments || []).filter(v => v && v.id !== 'savings').forEach(v => {
+    const t = _invTaxType(v), r = Math.max(0, Number(v.rate) || 0); let pre = r, tax, note;
+    if (t === 'slab') { tax = 'slab'; note = 'interest taxed yearly at 31.2%'; }
+    else if (t === 'equity') { tax = 'ltcg'; note = 'gains taxed at 13% when sold after a year (gains up to Rs 1.25 lakh a year each are tax-free, shared with your other equity gains)'; }
+    else if (t === 'gold') { tax = 'ltcg'; note = 'gains taxed at 13% when sold after 2 years (31.2% before)'; }
+    else if (t === 'sgb') { tax = 'exempt'; pre = Math.max(0, r - SGB_COUPON * TAX_SLAB_EFF); note = '2.5% interest taxed yearly; the gain is tax-free at maturity'; }
+    else { tax = 'exempt'; note = 'tax-free'; }
+    out.push({ id: v.id, name: v.name, rate: r, pre, tax, note, liquid: !!v.liquid });
+  });
+  return out;
+}
 function dcDownPaymentOptions(dec, appetiteKey, monthIso) {
   _dcSyncFromScenario(dec);
   const p = dec.params || {};
@@ -13280,9 +13295,13 @@ function dcDownPaymentOptions(dec, appetiteKey, monthIso) {
   // Your own instrument, if entered: its pre-tax return and how it is taxed. Without one, money
   // not put down stays in savings at your cash rate (no uplift).
   const rCash = _cashRateEff();
-  const userRate = Number(p.investRate) > 0 ? Number(p.investRate) : 0;
-  const choice = userRate ? { pre: userRate, tax: p.investTax || 'slab' } : null;
-  const rInv = choice ? _dcAfterTax(choice, yrs) : rCash;
+  // Where money not put down goes: one of your instruments (default: the best after tax).
+  // Cash is the plan's own case (money kept sits in savings), so it needs no adjustment.
+  const mine = _dcMyInstruments().map(m => Object.assign({}, m, { after: _dcAfterTax(m, yrs) }));
+  let pick = p.investInto ? mine.find(m => m.id === p.investInto) : null;
+  if (!pick) pick = mine.slice().sort((a, b) => b.after - a.after)[0];
+  const choice = pick && pick.id !== '__cash' ? { pre: pick.pre, tax: pick.tax } : null;
+  const rInv = choice ? pick.after : rCash;
   const cur = Math.round(_dcDown(p));
   const downs = Array.from(new Set([0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1].map(f => Math.round(cost * f / 1000) * 1000).concat([cur]))).sort((a, b) => a - b);
   const top = downs[downs.length - 1];
@@ -13320,7 +13339,7 @@ function dcDownPaymentOptions(dec, appetiteKey, monthIso) {
   rows.forEach(x => { x.nw = choice ? topRow.nwEngine + valueAt(x, rInv) : x.nwEngine; });
   const passing = rows.filter(x => x.ok);
   const best = passing.length ? passing.reduce((a, b) => (b.nw > a.nw ? b : a)) : null;
-  return { rows, best, choice, rInv, rate, yrs, cur };
+  return { rows, best, choice, rInv, rate, yrs, cur, mine, pick };
 }
 
 const _dcDpOpen = {};   // question id -> breakdown open (this session; redraws keep it)
@@ -13333,15 +13352,12 @@ function _dcDownPaymentCard(d, appetite, askedLabel) {
   const L = o.rate, T = o.yrs;
   const beSlab = _dcBreakeven(L, 'slab', T), beGain = _dcBreakeven(L, 'ltcg', T), beFree = _dcBreakeven(L, 'exempt', T), beShort = _dcBreakeven(L, 'stcg', T);
   const curRow = o.rows.find(x => x.current);
-  const own = o.choice;
-  const beats = own && o.rInv > L;
+  const pk = o.pick, beats = o.rInv > L;
   const verdict = !o.best
     ? `No down payment from 20% to 100% passes every test in ${escapeHtml(askedLabel)}.`
-    : !own
-      ? `Without an instrument entered, the money you keep sits in savings, so every extra rupee put down saves more than it earns. The best choice is the largest down payment that still passes every test.`
-      : beats
-        ? `Your instrument earns ${pct(o.rInv)} after tax, above your ${pct(L)} loan, so keeping money invested comes out ahead, as long as every test still passes.`
-        : `Your instrument earns ${pct(o.rInv)} after tax, below your ${pct(L)} loan, so putting more down comes out ahead.`;
+    : beats
+      ? `${escapeHtml(pk.name)} earns ${pct(o.rInv)} after tax, above your ${pct(L)} loan, so keeping money there instead of putting it down comes out ahead, as long as every test still passes.`
+      : `${escapeHtml(pk.name)} earns ${pct(o.rInv)} after tax, below your ${pct(L)} loan, so putting more down comes out ahead.`;
   const optRows = o.rows.map(x => {
     const isBest = o.best && x.down === o.best.down;
     const diff = curRow ? x.nw - curRow.nw : 0;
@@ -13355,34 +13371,19 @@ function _dcDownPaymentCard(d, appetite, askedLabel) {
   const taxOpt = (v, l) => `<option value="${v}" ${(p.investTax || 'slab') === v ? 'selected' : ''}>${l}</option>`;
   return `<div class="card" style="margin-bottom:16px;" data-dp-card>
     <div class="card-head">Down payment or invest?</div>
-    <div style="font-size:12.5px;font-weight:600;margin-bottom:4px;">To beat your ${pct(L)} loan, money you keep must earn at least (before tax):</div>
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-bottom:10px;" data-dp-breakeven>
-      <div style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;"><div style="font-size:18px;font-weight:600;">${pct(beSlab)}</div><div style="font-size:11px;color:var(--ink-muted);line-height:1.4;">if it pays <strong>interest</strong> (FDs, most bonds, NCDs): taxed at 31.2%</div></div>
-      <div style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;"><div style="font-size:18px;font-weight:600;">${pct(beGain)}</div><div style="font-size:11px;color:var(--ink-muted);line-height:1.4;">if the return is a <strong>gain held over 12 months</strong>: a listed bond (zero-coupon, bought below face value) or an equity-taxed fund (e.g. arbitrage): taxed at 13%. Equity gains up to Rs 1.25 lakh each a year are exempt, but your SIP gains share that exemption</div></div>
-      <div style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;"><div style="font-size:18px;font-weight:600;">${pct(beShort)}</div><div style="font-size:11px;color:var(--ink-muted);line-height:1.4;">if it is an <strong>equity-taxed fund sold within 12 months</strong>: taxed at 20.8% (20% + cess)</div></div>
-      <div style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;"><div style="font-size:18px;font-weight:600;">${pct(beFree)}</div><div style="font-size:11px;color:var(--ink-muted);line-height:1.4;">if it is <strong>tax-free</strong> (tax-free PSU bonds)</div></div>
-    </div>
+    <div style="font-size:12.5px;line-height:1.6;margin-bottom:8px;">Your loan costs <strong>${pct(L)}</strong> a year, with no tax benefit. Money you don't put down is worth keeping invested only where it earns more than that <em>after tax</em>.</div>
+    <div style="font-size:12px;font-weight:600;margin-bottom:4px;">Your instruments</div>
+    <div style="overflow-x:auto;"><table data-dp-mine style="width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed;">
+      <colgroup><col style="width:34%"><col style="width:13%"><col style="width:13%"><col style="width:12%"><col></colgroup>
+      <thead><tr style="color:var(--ink-muted);font-size:10.5px;"><th style="padding:4px 6px;text-align:left;">Where</th><th style="padding:4px 6px;text-align:right;">Your rate</th><th style="padding:4px 6px;text-align:right;">After tax</th><th style="padding:4px 6px;text-align:center;">vs ${pct(L)}</th><th style="padding:4px 6px;text-align:left;">How it is taxed</th></tr></thead>
+      <tbody>${o.mine.map(m => `<tr style="border-top:1px solid var(--line);${m.id === pk.id ? 'font-weight:600;' : ''}"><td style="padding:5px 6px;">${escapeHtml(m.name)}${m.liquid ? '' : ' <span style="font-size:10px;color:var(--ink-muted);font-weight:400;">(not liquid)</span>'}</td><td style="padding:5px 6px;text-align:right;">${pct(m.rate)}</td><td style="padding:5px 6px;text-align:right;">${pct(m.after)}</td><td style="padding:5px 6px;text-align:center;color:${m.after > L ? 'var(--accent-bright)' : 'var(--red)'};">${m.after > L ? 'beats' : 'below'}</td><td style="padding:5px 6px;font-size:11px;color:var(--ink-muted);font-weight:400;">${escapeHtml(m.note)}</td></tr>`).join('')}</tbody></table></div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;margin:8px 0 10px;">Money not put down goes to: <select data-dp-into style="padding:4px 6px;font-size:12px;max-width:100%;">${o.mine.map(m => `<option value="${escapeHtml(m.id)}" ${m.id === pk.id ? 'selected' : ''}>${escapeHtml(m.name)}</option>`).join('')}</select>${!pk.liquid ? '<span style="font-size:11px;color:var(--ink-muted);">not liquid: the tests above still count it as reachable, so your real cushion would be smaller</span>' : ''}</div>
     <details data-dp-more ${_dcDpOpen[d.id] ? 'open' : ''} style="border-top:1px solid var(--line);padding-top:8px;">
     <summary style="cursor:pointer;font-size:12.5px;color:var(--ink-dim);padding:2px 0;"><span data-dp-more-label>${_dcDpOpen[d.id] ? 'Hide breakdown' : 'Show breakdown'}</span>${o.best ? ` · Recommended: <strong>${Math.round(o.best.pct * 100)}% down (${_dcM(o.best.down)})</strong>` : ''}</summary>
     <div style="margin-top:10px;">
-    <details style="margin-bottom:10px;" open><summary style="cursor:pointer;font-size:12px;color:var(--ink-dim);">What to check before investing the money you keep</summary>
-      <ul style="font-size:11.5px;line-height:1.6;margin:6px 0 0 18px;padding:0;color:var(--ink-dim);">
-        <li><strong>Credit rating:</strong> prefer AAA or AA. Yields far above safe bonds (around 7% today) usually mean the issuer is riskier; the extra return is payment for the risk of losing principal.</li>
-        <li><strong>Spread it:</strong> several issuers rather than one, so a single default cannot wipe out the gain.</li>
-        <li><strong>Can you get it back?</strong> Many bonds are hard to sell before maturity. The tests above count the money you keep as reachable cash; if you lock it away, your real emergency cushion is smaller.</li>
-        <li><strong>Tenure:</strong> a gain is taxed at 13% only if a listed bond is held over 12 months; otherwise at 31.2%.</li>
-        <li><strong>Read the yield right:</strong> apps often show YTM, not the coupon; 10% TDS is an advance, not your final tax.</li>
-        <li><strong>Margin:</strong> if an instrument only just clears the rate above, the gain is small and the risk is not; putting the money down is guaranteed.</li>
-      </ul>
-    </details>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;font-size:11.5px;color:var(--ink-muted);margin-bottom:8px;">
-      <label>Your instrument's return (before tax)<br><input type="number" data-dp-rate min="0" max="30" step="0.05" value="${p.investRate ? +(p.investRate * 100).toFixed(2) : ''}" placeholder="e.g. 11.5" style="width:110px;padding:4px 6px;" /> %</label>
-      <label>Taxed as<br><select data-dp-tax style="padding:4px 6px;">${taxOpt('slab', 'Interest (31.2%)')}${taxOpt('ltcg', 'Gain after 12 months (13%)')}${taxOpt('stcg', 'Equity fund under 12 months (20.8%)')}${taxOpt('exempt', 'Tax-free')}</select></label>
-      ${own ? `<span style="padding-bottom:5px;">= <strong>${pct(o.rInv)}</strong> after tax, ${o.rInv > L ? '<span style="color:var(--accent-bright);">beats</span>' : '<span style="color:var(--red);">below</span>'} your ${pct(L)} loan</span>` : '<span style="padding-bottom:5px;">optional: leave blank if you have nothing in mind</span>'}
-    </div>
     <div style="font-size:12.5px;line-height:1.6;margin-bottom:8px;">${verdict}${o.best ? ` <strong>Recommended: ${Math.round(o.best.pct * 100)}% down (${_dcM(o.best.down)})</strong>${curRow && o.best.down !== curRow.down ? `, ${_dcM(Math.abs(o.best.nw - curRow.nw))} ${o.best.nw >= curRow.nw ? 'better' : 'worse'} than yours by ${escapeHtml(o.best.iso)}` : ''}.` : ''}</div>
     <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:var(--ink-muted);font-size:10.5px;text-align:left;"><th style="padding:4px 6px;">Down</th><th style="padding:4px 6px;text-align:right;">Amount</th><th style="padding:4px 6px;text-align:right;">EMI</th><th style="padding:4px 6px;text-align:right;">Interest</th><th style="padding:4px 6px;text-align:center;">All tests</th><th style="padding:4px 6px;text-align:right;">Net Worth vs yours</th><th></th></tr></thead><tbody>${optRows}</tbody></table></div>
-    <div style="font-size:10.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">Tax rules as of ${DC_TAX_ASOF}: interest at 31.2% (30% slab + 4% cess); gains on listed bonds held over 12 months at 13% (12.5% + cess); car-loan interest has no tax benefit. Net Worth compared when the loan ends; the 20% floor follows the 20/4/10 car-buying rule. General guidance, not personal financial advice.</div>
+    <div style="font-size:10.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">Your rates are the ones in Edit balances; tax as of ${DC_TAX_ASOF} (interest 31.2%; long-term gains 13%; car-loan interest has no tax benefit). Net Worth compared when the loan ends; the 20% floor follows the 20/4/10 car-buying rule. General guidance, not personal financial advice.</div>
     </div>
     </details>
   </div>`;
@@ -13675,10 +13676,8 @@ function renderDecisionDetail() {
       _dcDpOpen[d.id] = dpMore.open;
       const lab = dpMore.querySelector('[data-dp-more-label]'); if (lab) lab.textContent = dpMore.open ? 'Hide breakdown' : 'Show breakdown';
     });
-    const dpRate = host.querySelector('[data-dp-rate]'), dpTax = host.querySelector('[data-dp-tax]');
-    const dpApply = () => { const v = Number(dpRate.value); d.params.investRate = v > 0 ? v / 100 : 0; d.params.investTax = dpTax.value; delete d.params.investChoice; scheduleSave(); renderDecisions(); };
-    if (dpRate) dpRate.addEventListener('change', dpApply);
-    if (dpTax) dpTax.addEventListener('change', dpApply);
+    const dpInto = host.querySelector('[data-dp-into]');
+    if (dpInto) dpInto.addEventListener('change', () => { d.params.investInto = dpInto.value; delete d.params.investRate; delete d.params.investTax; delete d.params.investChoice; scheduleSave(); renderDecisions(); });
     host.querySelectorAll('[data-dp-use]').forEach(b => b.addEventListener('click', () => {
       d.params.downMode = 'amt'; d.params.downAmount = Number(b.dataset.dpUse) || 0;
       _dcSyncToScenario(d); scheduleSave();
@@ -15065,7 +15064,8 @@ function renderEmiCalc() {
     <div class="emi-calc-grid">
       <div class="emi-calc-inputs card">
         <div class="field"><label>Load from my loans</label><select id="emiLoanSel">${loanOpts}</select></div>
-        <div class="field"><label>Loan amount <span class="opt">original</span></label><div class="inline-prefix" data-prefix="${cur}"><input type="number" id="emiOrig" min="0" step="any" value="${_emiCalcState.origAmount||''}" /></div></div>
+        <div class="field"><label>Price</label><div class="inline-prefix" data-prefix="${cur}"><input type="number" id="emiOrig" min="0" step="any" value="${(Number(_emiCalcState.origAmount) || 0) + (Number(_emiCalcState.downAmount) || 0) || ''}" /></div></div>
+        <div class="field"><label>Down payment <span class="opt">optional</span></label><div class="inline-prefix" data-prefix="${cur}"><input type="number" id="emiDown" min="0" step="any" value="${Number(_emiCalcState.downAmount) || ''}" /></div><div id="emiLoanAmt" style="font-size:11.5px;color:var(--ink-muted);margin-top:4px;"></div></div>
         <div class="field"><label>Interest rate (% p.a.)</label><input type="number" id="emiRoi" min="0" max="50" step="0.05" value="${_emiCalcState.roiPct||''}" /></div>
         <div class="field"><label>Start month <span class="opt">first EMI</span></label><input type="month" id="emiStart" value="${_emiCalcState.startYM || _emiCurrentYM()}" /></div>
         <div class="grid-2" style="gap:10px;"><div class="field"><label>Total tenure · years</label><input type="number" id="emiTenureY" min="0" max="40" step="1" value="${(_emiCalcState.totalY || _emiCalcState.totalM) ? (_emiCalcState.totalY || 0) : ''}" /></div><div class="field"><label>and months</label><input type="number" id="emiTenureM" min="0" max="11" step="1" value="${(_emiCalcState.totalY || _emiCalcState.totalM) ? (_emiCalcState.totalM || 0) : ''}" /></div></div>
@@ -15110,6 +15110,7 @@ function renderEmiCalc() {
         if (!total && endIso0 && e.startMonth) { const [ay, am] = e.startMonth.split('-').map(Number), [by, bm] = endIso0.split('-').map(Number); total = (by * 12 + bm) - (ay * 12 + am) + 1; }
         _emiCalcState.totalY = Math.floor(total / 12); _emiCalcState.totalM = total % 12;
         _emiCalcState.origAmount = Math.round(_principalFromEmi(Number(e.amount) || 0, _emiCalcState.roiPct, total));
+        _emiCalcState.downAmount = 0;   // the loan as taken: its price is the loan, no down payment known
         _emiCalcState.outOverride = (e.outstandingPrincipal !== '' && e.outstandingPrincipal != null && Number(e.outstandingPrincipal) > 0) ? Number(e.outstandingPrincipal) : 0;
         // (Remaining-tenure fields below are kept for older code paths.)
         const nowYm = _emiCurrentYM(), endIso = _emiEndIso(e);
@@ -15133,6 +15134,7 @@ function renderEmiCalc() {
   // it differs from the loaded loan's actual EMI (usually a wrong outstanding amount or rate).
   const showEmi = () => {
     const s0 = _emiCalcState, el = $('emiCalcEmi'), note = $('emiCalcEmiNote');
+    { const la = $('emiLoanAmt'); if (la) la.textContent = 'Loan amount: ' + fmtMoney(Math.round(Number(s0.origAmount) || 0)); }
     if (el) el.textContent = s0.baselineEmi ? fmtMoney(Math.round(s0.baselineEmi)) : '—';
     if (!note) return;
     const bits = [];
@@ -15152,7 +15154,10 @@ function renderEmiCalc() {
         .map(([l, v]) => `<div style="display:flex;justify-content:space-between;gap:10px;padding:2px 0;"><span style="color:var(--ink-muted);">${l}</span><span>${v}</span></div>`).join('');
   };
   const readInputs = () => {
-    _emiCalcState.origAmount = Number($('emiOrig').value) || 0;
+    // Price - down payment = the loan (v2026.12.03.27)
+    _emiCalcState.downAmount = Math.max(0, Number(($('emiDown') || {}).value) || 0);
+    _emiCalcState.origAmount = Math.max(0, (Number($('emiOrig').value) || 0) - _emiCalcState.downAmount);
+    { const la = $('emiLoanAmt'); if (la) la.textContent = 'Loan amount: ' + fmtMoney(Math.round(_emiCalcState.origAmount)); }
     _emiCalcState.roiPct = Number($('emiRoi').value) || 0;
     _emiCalcState.startYM = $('emiStart').value || _emiCurrentYM();
     _emiCalcState.totalY = Math.max(0, Math.floor(Number($('emiTenureY').value) || 0));
@@ -15170,7 +15175,7 @@ function renderEmiCalc() {
     _emiCalcState.stepFromYM = $('emiStepFromYM').value || '';
     _emiCalcRecompute();
   };
-  ['emiOrig','emiRoi','emiStart','emiTenureY','emiTenureM','emiNew','emiLump','emiLumpYM','emiStepPct','emiStepFromYM'].forEach(id => {
+  ['emiOrig','emiDown','emiRoi','emiStart','emiTenureY','emiTenureM','emiNew','emiLump','emiLumpYM','emiStepPct','emiStepFromYM'].forEach(id => {
     const el = $(id); if (el) el.addEventListener('input', readInputs);
   });
   const calcBtn = $('emiCalcBtn');
@@ -15197,9 +15202,12 @@ function _emiCalcRecompute() {
     return;
   }
 
-  const base = _emiSimulate(P, baseEmi || newEmi, r, { startYM: _emiCurrentYM() });
+  // v2026.12.03.27: a loan that has not started yet runs from its start month; one already running
+  // runs from today (its earlier EMIs are listed as paid in the schedule).
+  const simStart = (s.startYM && s.startYM > _emiCurrentYM()) ? s.startYM : _emiCurrentYM();
+  const base = _emiSimulate(P, baseEmi || newEmi, r, { startYM: simStart });
   const test = _emiSimulate(P, newEmi, r, {
-    startYM: _emiCurrentYM(),
+    startYM: simStart,
     lump: (s.lumpSum > 0 && s.lumpYM) ? { amount: s.lumpSum, ym: s.lumpYM } : null,
     stepUp: (s.stepPct > 0 && s.stepFromYM) ? { pct: s.stepPct, fromYM: s.stepFromYM, annual: true } : null
   });
@@ -15244,7 +15252,13 @@ function _emiCalcRecompute() {
 
   if (tableEl) {
     if (_emiCalcState.showTable) {
-      const rows = test.sched.map(row => `<tr>
+      // EMIs already paid (from the start month to last month), from the loan as taken
+      const paid = [];
+      { const st0 = _loanStanding(_emiCalcState);
+        if (st0 && st0.k > 0 && !st0.usingOverride) { let bal = Number(_emiCalcState.origAmount) || 0; const rr = (Number(_emiCalcState.roiPct) || 0) / 1200;
+          for (let k = 0; k < st0.k; k++) { const open0 = bal, it = bal * rr, pr = st0.emi - it; bal = Math.max(0, bal - pr);
+            paid.push(`<tr data-emi-paid style="color:var(--ink-muted);"><td>${_emiFmtYM(_emiShiftYM(_emiCalcState.startYM, k))} <span style="font-size:10px;">paid</span></td><td>${fmtMoney(open0, true)}</td><td>${fmtMoney(st0.emi, true)}</td><td>${fmtMoney(it, true)}</td><td>${fmtMoney(pr, true)}</td><td>${fmtMoney(bal, true)}</td></tr>`); } } }
+      const rows = paid.join('') + test.sched.map(row => `<tr>
         <td>${_emiFmtYM(row.ym)}</td>
         <td>${fmtMoney(row.opening, true)}</td>
         <td>${fmtMoney(row.emi, true)}${row.prepay>0?` <span style="color:var(--gold-bright);font-size:10px;">+prepay</span>`:''}</td>
