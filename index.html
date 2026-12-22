@@ -2416,7 +2416,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.32';
+const APP_VERSION = '2026.12.03.33';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -12355,15 +12355,15 @@ const DC_LIMITS = {
 const DECISION_APPETITES = {
   comfortable: {
     name:'Comfortable', salaryCap:0.15, surplusCap:0.50, minBuffer:15000, floorMonths:6,
-    rules:'EMI within 15% of income and half your spare cash · ₹15,000 still free each month · 6 months of cover intact'
+    debtCap:0.30, rules:'EMI within 15% of income and half your spare cash · all EMIs within 30% of income · 6 months of cover intact'
   },
   balanced: {
     name:'Balanced', salaryCap:0.20, surplusCap:0.62, minBuffer:10000, floorMonths:4.5,
-    rules:'EMI within 20% of income and 62% of spare cash · ₹10,000 still free each month · 4.5 months of cover intact'
+    debtCap:0.40, rules:'EMI within 20% of income and 62% of spare cash · all EMIs within 40% of income · 4.5 months of cover intact'
   },
   aggressive: {
     name:'Aggressive', salaryCap:0.26, surplusCap:0.78, minBuffer:5000, floorMonths:3,
-    rules:'EMI within 26% of income and 78% of spare cash · ₹5,000 still free each month · 3 months of cover intact'
+    debtCap:0.50, rules:'EMI within 26% of income and 78% of spare cash · all EMIs within 50% of income · 3 months of cover intact'
   }
 };
 
@@ -12920,8 +12920,25 @@ function _dcInvestMakeScenario(d, amount) {
   alert('Added "' + sc.name + '" to Scenarios, switched off.\n\nPreview it there to see it across the app, or switch it on to use it as an assumption here.');
 }
 
-const DC_CONSTRAINTS = ['emiVsIncome','emiVsSurplus','buffer','liquidity'];
+// v2026.12.03.33: four independent tests for a purchase with a loan: this EMI vs income, this EMI
+// vs spare cash, ALL EMIs vs income (total debt burden, as lenders judge it), and emergency cover.
+// 'Money left over' was removed: it reads the same monthly cash flow as the spare-cash test.
+const DC_CONSTRAINTS = ['emiVsIncome','emiVsSurplus','debt','liquidity'];
+// Every EMI running in month i: your loans, purchase-scenario loans (including the one being
+// tested), and custom monthly costs named as an EMI or a loan (e.g. "New House EMI").
+function _dcAllEmisAt(proj, i) {
+  const items = []; let total = 0;
+  const add = (name, v) => { if (v > 0.5) { items.push([name, v]); total += v; } };
+  (state.emis || []).forEach(e => { const sch = emiScheduleFor(e, proj.months); if (sch && i >= sch.startIdx && i <= sch.endIdx) add(e.name || 'Loan', sch.amounts[i] || 0); });
+  (proj.scenarioBreakdowns || []).forEach(b => (b.rows || []).forEach(r => {
+    if (r.kind !== 'expense' || !r.values) return;
+    const isLoanRow = r.label === 'EMI' || (/\bEMI\b|\bloan\b/i.test((b.scenarioName || '') + ' ' + (r.label || '')) && r.recurring !== false && !r.lump && !/down payment|upfront/i.test(r.label || ''));
+    if (isLoanRow) add((b.scenarioId === '__dc__' ? 'This purchase' : b.scenarioName) + (r.label === 'EMI' ? '' : ' · ' + r.label), r.values[i] || 0);
+  }));
+  return { total, items };
+}
 const DC_LABEL = {
+  debt:'All EMIs vs income',
   emiVsIncome:'EMI vs income',
   emiVsSurplus:'EMI vs spare cash',
   buffer:'Money left over',
@@ -13191,10 +13208,11 @@ function _evaluateDecisionAtRaw(dec, appetiteKey, monthIso) {
     const floor   = A.floorMonths * outflow;
     const cash    = liquid[i] || 0;
 
+    const allE = _dcAllEmisAt(withD, i);
     const slacks = {
       emiVsIncome:  (A.salaryCap  * income) - emi,
       emiVsSurplus: (A.surplusCap * preEmi) - emi,
-      buffer:       surplus - A.minBuffer,
+      debt:         ((A.debtCap || 0.4) * income) - allE.total,
       liquidity:    cash - floor
     };
 
@@ -13217,7 +13235,8 @@ function _evaluateDecisionAtRaw(dec, appetiteKey, monthIso) {
           // produced a negative investment figure equal to the gap between them.
           cashOnly: (liquid[i] || 0) - (liqInv[i] || 0),
           liquidInv: liqInv[i] || 0,
-          scenAt: _dcScenAt(withD, i, '__dc__')
+          scenAt: _dcScenAt(withD, i, '__dc__'),
+          allEmis: allE.total, emiItems: allE.items
         };
       }
     }
@@ -13944,6 +13963,14 @@ function _dcTestBlock(k, w, A, at) {
          + ((_dcLimNote && !_dcLimNote.none && _dcLimNote.binding && _dcLimNote.binding.test !== 'emiVsSurplus')
             ? `<div style="font-size:11.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">Every test together limits this EMI to <strong>${_dcM(_dcLimNote.maxEmi)}</strong>, set by ${DC_LABEL[_dcLimNote.binding.test].toLowerCase()} in ${escapeHtml(_dcLimNote.binding.iso)}${_dcLimNote.binding.test === 'buffer' ? ' (which keeps your SIPs funded)' : ''}.</div>`
             : (_dcLimNote && _dcLimNote.none ? `<div style="font-size:11.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">This ceiling is for this test only; another test fails even with no loan (see "Your limit" above).</div>` : ''));
+  } else if (k === 'debt') {
+    rule = `All your EMIs together, this one included, should stay within ${Math.round((A.debtCap || 0.4) * 100)}% of what you earn that month: the way lenders judge your total debt burden.`;
+    body = line('Take-home that month', _dcM(w.income), {bold:true})
+         + line('Ceiling at ' + Math.round((A.debtCap || 0.4) * 100) + '%', _dcM((A.debtCap || 0.4) * w.income))
+         + (w.emiItems || []).map(([nm, v]) => line(escapeHtml(nm), '− ' + _dcM(v), {sub:true,tight:true})).join('')
+         + line('All EMIs that month', '− ' + _dcM(w.allEmis || 0))
+         + line(pass?'Room to spare':'Over by', _dcM(Math.abs(w.slack)), {rule:true,bold:true,col:pass?'var(--accent-bright)':'var(--red)'})
+         + `<div style="font-size:11px;color:var(--ink-muted);margin-top:4px;line-height:1.5;">Counts your loans, purchase scenarios' EMIs and any custom monthly cost named as an EMI or a loan.</div>`;
   } else if (k === 'buffer') {
     rule = `After absolutely everything — bills, existing loans, investments and this new EMI — at least ${_dcM(A.minBuffer)} should still be left that month.`;
     body = line('Left over after everything', _dcM(w.surplus), {bold:true})
@@ -14158,6 +14185,10 @@ function _dcNoPriceWorks(at, askedLabel) {
   if (at.binding === 'liquidity') {
     return 'No price clears it in ' + askedLabel + ', because the block is cash rather than the monthly payment: '
          + 'the deposit itself would break your emergency cover. A smaller deposit, or simply more time to build savings, is what moves this — not a cheaper purchase.';
+  }
+  if (at.binding === 'debt') {
+    return 'No price clears it in ' + askedLabel + ' with a loan: your other EMIs already take up most of your debt allowance. '
+         + 'A bigger down payment, a longer gap after another loan ends, or paying one off first would each help.';
   }
   if (at.binding === 'buffer') {
     return 'No price clears it in ' + askedLabel + '. Even with no loan at all, what is left each month sits under your floor, '
