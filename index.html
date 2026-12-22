@@ -1686,6 +1686,8 @@ tr:hover td { background: rgba(255,255,255,0.01); }
         <div class="field"><label>Your gross yearly income (CTC) <span class="opt">optional, for benchmarks</span></label><input type="number" id="p1Gross" min="0" step="10000" /></div>
         <div class="field" id="p2DobField" style="display:none;"><label>Partner's date of birth</label><input type="date" id="p2Dob" /></div>
         <div class="field" id="p2GrossField" style="display:none;"><label>Partner's gross yearly income (CTC) <span class="opt">optional</span></label><input type="number" id="p2Gross" min="0" step="10000" /></div>
+        <div class="field"><label>Your retirement age</label><input type="number" id="p1RetAgeE" min="30" max="80" step="1" /></div>
+        <div class="field" id="p2RetAgeField" style="display:none;"><label>Partner's retirement age</label><input type="number" id="p2RetAgeE" min="30" max="80" step="1" /></div>
         <div class="field"><label>Currency</label><select id="currency"><option value="INR">₹ Indian Rupee (INR)</option><option value="USD">$ US Dollar (USD)</option><option value="EUR">€ Euro (EUR)</option><option value="GBP">£ British Pound (GBP)</option><option value="AED">AED UAE Dirham</option><option value="SGD">S$ Singapore Dollar</option><option value="AUD">A$ Australian Dollar</option><option value="CAD">C$ Canadian Dollar</option><option value="JPY">¥ Japanese Yen</option><option value="CHF">CHF Swiss Franc</option></select></div>
         <div class="field"><label>Plan from <span class="opt">horizon start</span></label><input type="month" id="horizonStartInput" /></div>
         <div class="field"><label>Plan until <span class="opt">projection horizon</span></label><input type="month" id="horizonEndInput" /></div>
@@ -1748,6 +1750,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
         <div class="subsection-desc">A monthly target you intend to move into your Savings account at the start of each month — like a self-imposed forced-saving rule. We track this against actual transfers logged in the journal. The leftover (after expenses + investments + this transfer) is shown separately as Unplanned overflow.</div>
         <div class="form-grid">
           <div class="field"><label>Planned to savings each month</label><div class="inline-prefix" data-prefix="₹"><input type="number" id="plannedSavingsTransfer" min="0" step="any" placeholder="0" /></div></div>
+          <div class="field"><label>Inflation <span class="opt">yearly increase in these expenses</span></label><div style="display:flex;gap:6px;align-items:center;"><input type="number" id="budInflPct" min="0" max="50" step="0.25" style="width:90px;" /><span>% a year, set each</span><select id="budInflMonth"></select><span style="font-size:11px;color:var(--ink-muted);">(applies from the month after)</span></div></div>
         </div>
       </div>
       <div class="subsection">
@@ -1772,6 +1775,10 @@ tr:hover td { background: rgba(255,255,255,0.01); }
       <div class="panel-head"><span class="panel-num">No. 05</span><span class="panel-divider"></span><span class="panel-num">Wealth</span></div>
       <h2 class="panel-title">Your <em>investments</em> today.</h2>
       <p class="panel-desc">Current balance for each instrument plus your typical monthly contribution. Mark each one as liquid or illiquid — you can adjust anytime.</p>
+      <div id="invStepBox" style="border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:12.5px;">
+        <label style="display:flex;gap:8px;align-items:center;font-weight:600;"><input type="checkbox" id="invSipOn" /> Step up SIPs once a year</label>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;">by <input type="number" id="invSipPct" min="0" max="50" step="0.5" style="width:80px;" /> % a year, set each <select id="invSipMonth"></select> <span style="font-size:11px;color:var(--ink-muted);">(applies from the month after; each investment below can instead be fixed or use its own %)</span></div>
+      </div>
       <div class="repeater-wrap" id="investmentList"></div>
       <button class="add-btn" id="addInvestment">+ Add another investment / account</button>
       <div class="callout" style="margin-top:20px;"><strong>Note.</strong> Investments are wealth-building instruments — Mutual Funds, FDs, PPF, Stocks, Gold, etc. Your day-to-day cash (Salary &amp; Savings accounts) goes in the next step. <strong>"Liquid"</strong> means you can access the money quickly without material loss; equity funds and crypto are usually liquid, PPF and real estate aren't.</div>
@@ -1782,6 +1789,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
       <div class="panel-head"><span class="panel-num">No. 06</span><span class="panel-divider"></span><span class="panel-num">Day-to-day</span></div>
       <h2 class="panel-title">Your <em>accounts</em>.</h2>
       <p class="panel-desc">The everyday accounts you transact from — salary credit, credit card, anything else. Liabilities (like credit cards) take their balance as the amount you currently owe; Ledger displays it as a negative on the Today page.</p>
+      <div class="field" style="max-width:360px;margin-bottom:10px;"><label>Savings account interest <span class="opt">taxed at your slab</span></label><div style="display:flex;gap:6px;align-items:center;"><input type="number" id="acctCashRate" min="0" max="20" step="0.25" style="width:90px;" /><span>% a year</span></div></div>
       <div class="repeater-wrap" id="accountList"></div>
       <button class="add-btn" id="addAccount">+ Add another account</button>
       <div class="callout" style="margin-top:20px;"><strong>How cash accounts work.</strong> All your asset accounts (Salary, Savings, etc.) earn the same interest rate, set on the Rates page (default 4% p.a.). Your monthly surplus lands in the Savings account in projections. Liabilities like credit cards reduce your net worth.</div>
@@ -1878,7 +1886,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
     <div class="nav-label">Analysis</div>
     <div class="nav-item" data-target="decisions"><span class="dot"></span>Decisions</div>
     <div class="nav-label">Configure</div>
-    <div class="nav-item" data-target="settings"><span class="dot"></span>Rates &amp; Assumptions</div>
+    <div class="nav-item" data-target="settings"><span class="dot"></span>Retirement</div>
     <div class="nav-item" data-target="editData"><span class="dot"></span>Edit balances</div>
   </aside>
 
@@ -1979,7 +1987,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
       <h1 class="section-title">Net worth, at any <em>chosen</em> moment.</h1>
       <p class="section-sub">Pick a date — any date, any year. The model compounds every instrument at its configured rate and adds the contributions scheduled between now and then.</p>
       <div class="control-row"><div class="ctrl"><label>Valuation Month</label><input type="month" id="nwDate" /></div><div class="ctrl"><label>&nbsp;</label><button class="btn" id="nwRun">Compute</button></div></div>
-      <div class="callout">The projection assumes contributions continue at the pace you entered, and each asset earns its rate <strong>compounded monthly</strong>. Adjust rates in the <strong>Rates &amp; Assumptions</strong> section.</div>
+      <div class="callout">The projection assumes contributions continue at the pace you entered, and each asset earns its rate <strong>compounded monthly</strong>. Adjust rates in <strong>Edit balances</strong> (each investment's return and step-up, inflation in Budget).</div>
       <div class="grid-4" style="margin-bottom:16px;" id="nwKpis"></div>
       <div id="nwInsights" style="margin-bottom:16px;"></div>
       <div class="grid-main" style="margin-bottom:16px;">
@@ -2077,10 +2085,10 @@ tr:hover td { background: rgba(255,255,255,0.01); }
     
 
     <section class="section" id="settings">
-      <h1 class="section-title">Rates &amp; <em>assumptions</em>.</h1>
-      <p class="section-sub">Every return rate governing the projection. Change any figure — everything recomputes.</p>
+      <h1 class="section-title"><em>Retirement</em>.</h1>
+      <p class="section-sub">When salaries stop and how retirement is planned. Other rates now sit with what they affect, in Edit balances.</p>
       <div class="card">
-        <div class="card-head">Expected Annual Return · by instrument</div>
+        <div class="card-head">App settings</div>
         <div id="settingsRateRows"></div>
         <div style="margin-top:16px;"><button class="btn" id="settingsApply">Apply &amp; Recompute</button></div>
       </div>
@@ -2135,7 +2143,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
     <div class="drawer-label">Analysis</div>
     <div class="drawer-item" data-target="decisions">Decisions</div>
     <div class="drawer-label">Configure</div>
-    <div class="drawer-item" data-target="settings">Rates &amp; Assumptions</div>
+    <div class="drawer-item" data-target="settings">Retirement</div>
     <div class="drawer-item" data-target="editData">Edit balances</div>
     <div class="drawer-label">Appearance</div>
     <div class="drawer-item" id="drawerThemeToggle">
@@ -2412,7 +2420,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.30';
+const APP_VERSION = '2026.12.03.31';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -3261,7 +3269,9 @@ function saveStep(step) {
       { const d1 = (document.getElementById('p1Dob') || {}).value || '', d2 = (document.getElementById('p2Dob') || {}).value || '';
         state.p1Dob = _isDob(d1) ? d1 : ''; state.p2Dob = _isDob(d2) ? d2 : ''; _syncAgesFromDob(state);
         const g1 = Number((document.getElementById('p1Gross') || {}).value) || 0, g2 = Number((document.getElementById('p2Gross') || {}).value) || 0;
-        state.p1Gross = g1 > 0 ? g1 : 0; state.p2Gross = g2 > 0 ? g2 : 0; }
+        state.p1Gross = g1 > 0 ? g1 : 0; state.p2Gross = g2 > 0 ? g2 : 0;
+        const r1 = Number((document.getElementById('p1RetAgeE') || {}).value), r2 = Number((document.getElementById('p2RetAgeE') || {}).value);
+        if (r1 >= 30 && r1 <= 80) state.p1RetireAge = r1; if (r2 >= 30 && r2 <= 80) state.p2RetireAge = r2; }
       state.currency = document.getElementById('currency').value;
       // Horizon end
       const horInput = document.getElementById('horizonEndInput');
@@ -3303,10 +3313,17 @@ function saveStep(step) {
     case 3:
       getExpenseCats().forEach(c => { const _el = document.getElementById(c.key); if (_el) state[c.key] = Number(_el.value) || 0; });
       state.plannedSavingsTransfer = Number((document.getElementById('plannedSavingsTransfer')||{}).value) || 0;
+      { const ip = document.getElementById('budInflPct'), im = document.getElementById('budInflMonth');
+        if (ip && ip.value !== '' && isFinite(Number(ip.value))) state.expenseGrowthRate = Math.max(0, Number(ip.value)) / 100;
+        if (im && im.value) state.expenseBumpMonth = Number(im.value) || 4; }
       // Planned one-offs are edited in the one Planned one-offs list (step 4), not here.
       break;
     case 4: state.emis = readEMIs(); break;
     case 5: {
+      { const on = document.getElementById('invSipOn'), sp = document.getElementById('invSipPct'), sm = document.getElementById('invSipMonth');
+        if (on) state.growContributions = !!on.checked;
+        if (sp && sp.value !== '' && isFinite(Number(sp.value))) state.sipStepPct = Math.max(0, Number(sp.value)) / 100;
+        if (sm && sm.value) state.sipStepMonth = Number(sm.value) || 4; }
       // Step 5: a changed investment value in Edit balances is RECORDED as a "Value update" in
       // that investment's history (no money moved, so no Journal entry). Not in first-time setup.
       const before = {};
@@ -3323,6 +3340,7 @@ function saveStep(step) {
       break;
     }
     case 6: {
+      { const cr = document.getElementById('acctCashRate'); if (cr && cr.value !== '' && isFinite(Number(cr.value))) state.cashRate = Math.max(0, Number(cr.value)) / 100; }
       // Step 5: a changed account balance in Edit balances is recorded as an Adjustment in the
       // Journal for the difference (dated today), so the account's list explains the new balance
       // and its starting point stays put. Not for new accounts, a type change or first-time setup.
@@ -4432,7 +4450,9 @@ function addInvestmentRow(data={}) {
     tl.style.cssText = 'grid-column:1 / -1;display:flex;gap:10px;flex-wrap:wrap;align-items:end;font-size:11.5px;color:var(--ink-muted);';
     const tt = data.taxType || _guessInvTaxType(data);
     tl.innerHTML = `<label style="flex:1 1 220px;">Taxed as<br><select data-field="taxType" style="width:100%;padding:4px 6px;">${INV_TAX_TYPES.map(([v, l]) => `<option value="${v}" ${v === tt ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`
-      + `<label style="flex:0 1 180px;">Amount invested so far <span class="opt">optional</span><br><input type="number" data-field="investedSoFar" min="0" step="any" value="${Number(data.investedSoFar) > 0 ? data.investedSoFar : ''}" placeholder="for tax on gains" style="width:100%;padding:4px 6px;" /></label>`;
+      + `<label style="flex:0 1 180px;">Amount invested so far <span class="opt">optional</span><br><input type="number" data-field="investedSoFar" min="0" step="any" value="${Number(data.investedSoFar) > 0 ? data.investedSoFar : ''}" placeholder="for tax on gains" style="width:100%;padding:4px 6px;" /></label>`
+      + `<label style="flex:0 1 220px;">Yearly SIP step-up<br><span style="display:flex;gap:4px;"><select data-field="stepMode" style="flex:1;padding:4px 6px;"><option value="" ${!data.stepMode ? 'selected' : ''}>Standard (household step-up)</option><option value="fixed" ${data.stepMode === 'fixed' ? 'selected' : ''}>Fixed: stays as entered</option><option value="custom" ${data.stepMode === 'custom' ? 'selected' : ''}>Custom %</option></select><input type="number" data-field="stepPct" min="0" max="50" step="0.5" value="${data.stepMode === 'custom' ? +((Number(data.stepPct) || 0) * 100).toFixed(2) : ''}" placeholder="%" style="width:58px;padding:4px 6px;${data.stepMode === 'custom' ? '' : 'display:none;'}" /></span></label>`;
+    { const sm = tl.querySelector('[data-field="stepMode"]'), sp = tl.querySelector('[data-field="stepPct"]'); sm.addEventListener('change', () => { sp.style.display = sm.value === 'custom' ? '' : 'none'; }); }
     row.appendChild(tl); }
   { const vn = _investmentValueNow(data); if (vn != null) { const d = document.createElement('div'); d.className = 'inv-valnow'; d.style.cssText = 'grid-column:1 / -1;font-size:11.5px;color:var(--ink-muted);margin-top:-4px;'; d.textContent = 'Value now: ' + fmtMoney(vn); row.appendChild(d); } }
   setTimeout(() => { if (typeof _refreshInstrumentRowClosed === 'function') _refreshInstrumentRowClosed(row, 'investment'); }, 0);
@@ -4858,6 +4878,9 @@ function readInvestments() {
       const _isf = Number((row.querySelector('[data-field="investedSoFar"]') || {}).value) || 0;
       const _inv = { id, name, balance, monthlyContribution, rate, liquid, compoundsMonthly, color: tmpl.color, events, taxType };
       if (_isf > 0) _inv.investedSoFar = _isf;
+      { const sm = (row.querySelector('[data-field="stepMode"]') || {}).value || '';
+        if (sm === 'fixed') _inv.stepMode = 'fixed';
+        else if (sm === 'custom') { _inv.stepMode = 'custom'; _inv.stepPct = Math.max(0, Number((row.querySelector('[data-field="stepPct"]') || {}).value) || 0) / 100; } }
       result.push(_inv);
     }
   });
@@ -4968,9 +4991,9 @@ function saveRetirementStep() {
   const num = (id, def) => { const e = document.getElementById(id); const v = Number((e||{}).value); return isFinite(v) && v > 0 ? v : def; };
   // Current ages come from dates of birth (Edit balances); kept only as a fallback.
   if (!_dobOf(1)) state.p1CurrentAge = num('p1CurrentAge', state.p1CurrentAge || 30);
-  state.p1RetireAge  = num('p1RetireAge', 60);
+  { const el = document.getElementById('p1RetireAge'); if (el && el.type !== 'hidden' && el.offsetParent !== null) state.p1RetireAge = num('p1RetireAge', state.p1RetireAge || 60); }
   if (!_dobOf(2)) state.p2CurrentAge = num('p2CurrentAge', state.p2CurrentAge || 28);
-  state.p2RetireAge  = num('p2RetireAge', 58);
+  { const el = document.getElementById('p2RetireAge'); if (el && el.type !== 'hidden' && el.offsetParent !== null) state.p2RetireAge = num('p2RetireAge', state.p2RetireAge || 60); }
   state.lifeExpectancy = num('lifeExpectancy', 85);
 
   const pctEl = document.getElementById('retExpensePct');
@@ -5120,26 +5143,30 @@ function renderRatesPanel(c, opts) {
     row.querySelector('select').value = String(curVal || 4);
     c.appendChild(row);
   };
-  // Section: Growth Assumptions
+  { const moved = document.createElement('div'); moved.className = 'rate-row';
+    moved.innerHTML = '<div><div class="rate-name">Rates now sit with what they affect</div><div class="rate-note">In Edit balances: salary growth in Income · inflation in Budget · SIP step-up and investment returns in Investments (each investment can be standard, fixed or its own %) · savings interest in Accounts · retirement ages in the first step.</div></div>';
+    c.appendChild(moved); }
+  const _legacyRates = !!(opts && opts.legacyFull);
+  // Section: Growth Assumptions (moved to Edit balances; kept only for opts.legacyFull)
   const growthHeader = document.createElement('div');
   growthHeader.style.cssText = 'font-family:\'Fraunces\',serif;font-style:italic;font-size:14px;color:var(--gold-bright);margin:4px 0 8px;';
   growthHeader.textContent = 'Growth assumptions';
-  c.appendChild(growthHeader);
+  if (_legacyRates) c.appendChild(growthHeader);
 
-  { const note = document.createElement('div'); note.className = 'rate-row'; note.innerHTML = '<div><div class="rate-name">Salary growth, appraisal months and raises</div><div class="rate-note">These live in one place: Edit balances → Income → Raises (the Income step during setup).</div></div>'; c.appendChild(note); }
+  { const note = document.createElement('div'); note.className = 'rate-row'; note.innerHTML = '<div><div class="rate-name">Salary growth, appraisal months and raises</div><div class="rate-note">These live in one place: Edit balances → Income → Raises (the Income step during setup).</div></div>'; if (_legacyRates) c.appendChild(note); }
 
   const expRow = document.createElement('div');
   expRow.className = 'rate-row';
   expRow.innerHTML = `<div><div class="rate-name"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#e06060;margin-right:6px;"></span>Inflation <span style="font-size:11px;color:var(--ink-muted);font-style:italic;">— yearly expense increase</span></div><div class="rate-note">applied once a year (see the expense increase month) to monthly expenses and to recurring one-offs set to rise with inflation</div></div><div class="rate-input-wrap"><input type="number" step="0.25" min="0" max="50" value="${((state.expenseGrowthRate ?? 0.06) * 100).toFixed(2)}" data-rate-key="expense" /><span>% p.a.</span></div>`;
-  c.appendChild(expRow);
+  if (_legacyRates) { c.appendChild(expRow);
   _addBumpRow('Expense increase month', 'exp', state.expenseBumpMonth ?? 4, '#e06060');
-  _addBumpRow('SIP step-up month', 'sip', (typeof state.sipStepMonth === 'number') ? state.sipStepMonth : (state.expenseBumpMonth ?? 4), '#7fb069');
+  _addBumpRow('SIP step-up month', 'sip', (typeof state.sipStepMonth === 'number') ? state.sipStepMonth : (state.expenseBumpMonth ?? 4), '#7fb069'); }
 
   // Cash rate
   const cashRow = document.createElement('div');
   cashRow.className = 'rate-row';
   cashRow.innerHTML = `<div><div class="rate-name"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-right:6px;"></span>Cash accounts <span style="font-size:11px;color:var(--ink-muted);font-style:italic;">— Salary, Savings, etc.</span></div><div class="rate-note">applies to all asset accounts · after tax at 31.2%: ${(_cashRateEff()*100).toFixed(2)}%</div></div><div class="rate-input-wrap"><input type="number" step="0.25" min="0" max="50" value="${((state.cashRate || 0.04) * 100).toFixed(2)}" data-rate-key="cash" /><span>% p.a.</span></div>`;
-  c.appendChild(cashRow);
+  if (_legacyRates) c.appendChild(cashRow);
 
   // Grow contributions toggle
   const cgWrap = document.createElement('div');
@@ -5147,7 +5174,7 @@ function renderRatesPanel(c, opts) {
   cgWrap.innerHTML = `<div class="toggle ${state.growContributions !== false ? 'on' : ''}" data-grow-contrib><div class="toggle-info"><div class="name">Step up SIPs once a year</div><div class="desc">Once a year (the SIP step-up month, set below; by default with your expenses), all your SIPs, RDs and other monthly investments rise by this much. Off: they stay flat until you change them.</div></div><div class="switch"></div></div>
     <div class="rate-row" style="margin-top:8px;"><div><div class="rate-name">SIP step-up</div><div class="rate-note">once a year; your salary growth rate is a common choice</div></div><div class="rate-input-wrap"><input type="number" id="sipStepPct" step="0.5" min="0" max="50" value="${(((typeof state.sipStepPct === 'number') ? state.sipStepPct : (Number(state.salaryGrowthRate) || 0.10)) * 100).toFixed(1)}" /><span>% a year</span></div></div>`;
   cgWrap.querySelector('.switch').addEventListener('click', () => cgWrap.querySelector('.toggle').classList.toggle('on'));
-  c.appendChild(cgWrap);
+  if (_legacyRates) c.appendChild(cgWrap);
 
   if (opts && opts.withNumpad) {
   // ---- Numpad toggle (custom in-app numeric keyboard) ----
@@ -5180,6 +5207,7 @@ function renderRatesPanel(c, opts) {
   });
   c.appendChild(npWrap);
   }
+  if (!_legacyRates) return;
   // Investment rates section
   const invHeader = document.createElement('div');
   invHeader.style.cssText = 'font-family:\'Fraunces\',serif;font-style:italic;font-size:14px;color:var(--gold-bright);margin:18px 0 8px;';
@@ -5373,6 +5401,19 @@ function initWizard() {
   ensureDefaultAccounts();
   document.getElementById('accountList').innerHTML = '';
   state.accounts.forEach(a => addAccountRow(a));
+  // v2026.12.03.31: settings moved from Rates & Assumptions to where they belong
+  { const monOpts = sel => { if (sel && !sel.options.length) sel.innerHTML = ['January','February','March','April','May','June','July','August','September','October','November','December'].map((nm, i) => `<option value="${i + 1}">${nm}</option>`).join(''); };
+    const $id = id => document.getElementById(id);
+    monOpts($id('budInflMonth')); monOpts($id('invSipMonth'));
+    if ($id('budInflPct')) $id('budInflPct').value = ((state.expenseGrowthRate ?? 0.06) * 100).toFixed(2);
+    if ($id('budInflMonth')) $id('budInflMonth').value = String(state.expenseBumpMonth ?? 4);
+    if ($id('invSipOn')) $id('invSipOn').checked = state.growContributions !== false;
+    if ($id('invSipPct')) $id('invSipPct').value = (((typeof state.sipStepPct === 'number') ? state.sipStepPct : (Number(state.salaryGrowthRate) || 0.10)) * 100).toFixed(1);
+    if ($id('invSipMonth')) $id('invSipMonth').value = String((typeof state.sipStepMonth === 'number') ? state.sipStepMonth : (state.expenseBumpMonth ?? 4));
+    if ($id('acctCashRate')) $id('acctCashRate').value = ((Number(state.cashRate) || 0.04) * 100).toFixed(2);
+    if ($id('p1RetAgeE')) $id('p1RetAgeE').value = state.p1RetireAge ?? 60;
+    if ($id('p2RetAgeE')) $id('p2RetAgeE').value = state.p2RetireAge ?? 60;
+    if ($id('p2RetAgeField')) $id('p2RetAgeField').style.display = state.mode === 'partner' ? '' : 'none'; }
 
   updateIncomeLabels();
   refreshCurrencyPrefixes();
@@ -5386,7 +5427,7 @@ function initWizard() {
         state.mode = card.dataset.mode;
         const showP = state.mode === 'partner';
         document.getElementById('p2NameField').style.display = showP ? '' : 'none';
-        { const f = document.getElementById('p2DobField'); if (f) f.style.display = showP ? '' : 'none'; const gf = document.getElementById('p2GrossField'); if (gf) gf.style.display = showP ? '' : 'none'; }
+        { const f = document.getElementById('p2DobField'); if (f) f.style.display = showP ? '' : 'none'; const gf = document.getElementById('p2GrossField'); if (gf) gf.style.display = showP ? '' : 'none'; const rf = document.getElementById('p2RetAgeField'); if (rf) rf.style.display = showP ? '' : 'none'; }
         document.getElementById('incomeP2Section').style.display = showP ? 'block' : 'none';
         updateIncomeLabels();
       });
@@ -6306,14 +6347,23 @@ function runProjection(overrides={}) {
     const sch = emiScheduleFor(e, months);
     if (sch) reviseCtx.emis[e.id] = { name: e.name, startIdx: sch.startIdx, endIdx: sch.endIdx, amounts: sch.amounts };
   });
+  // Each investment's yearly step-up (v2026.12.03.31): standard = the household SIP step-up (when
+  // on); fixed = stays as entered; custom = its own % a year, in the same step-up month.
+  const invGrowFn = inv => {
+    if (inv.stepMode === 'fixed') return null;
+    if (inv.stepMode === 'custom') { const pct = Math.max(0, Number(inv.stepPct) || 0); return iso => { const [y, m] = iso.split('-').map(Number); return Math.pow(1 + pct, hikesForMonth({ y, m }, _sipStepMonth)); }; }
+    return growContrib ? contribGrowthAt : null;
+  };
+  const invGrowMul = {};
   investments.forEach(inv => {
     const k = inv.id + '_' + inv.name;
-    const tl = invTimeline[k];
+    const tl = invTimeline[k], g = invGrowFn(inv);
+    invGrowMul[k] = months.map(m => g ? g(m.iso) : 1);
     reviseCtx.invs[k] = {
       id: inv.id, name: inv.name,
       active: tl.map(t => !!t.active),
-      growAt: growContrib ? contribGrowthAt : null,
-      base: tl.map((t, i) => (t.amount || 0) * (growContrib ? contribGrowthMul[i] : 1))
+      growAt: g,
+      base: tl.map((t, i) => (t.amount || 0) * invGrowMul[k][i])
     };
   });
 
@@ -6406,8 +6456,6 @@ function runProjection(overrides={}) {
   for (let i = 0; i < n; i++) {
     // Contribution multiplier: annual step-up only (expGrowthMul already encodes the annual
     // bracket — no additional monthly rate is applied to contributions here).
-    const baseContribMul = growContrib ? contribGrowthMul[i] : 1;
-    const contribMul = baseContribMul * scEffects.contribMul[i];
     let monthInvestContrib = 0;
     investments.forEach(inv => {
       const k = inv.id + '_' + inv.name;
@@ -6420,7 +6468,7 @@ function runProjection(overrides={}) {
       // so a closed instrument is never revived); scenario scaling (retirement) still applies.
       const _ovArr = scEffects.contribOverride && scEffects.contribOverride[k];
       const _ov = _ovArr ? _ovArr[i] : null;
-      let contrib = (_ov != null) ? _ov * scEffects.contribMul[i] : (tl.amount || 0) * contribMul;
+      let contrib = (_ov != null) ? _ov * scEffects.contribMul[i] : (tl.amount || 0) * ((invGrowMul[k] || [])[i] || 1) * scEffects.contribMul[i];
       // Retirement cutoff: contributions stop once household retirement begins
       // (opt-in via overrides.retire.contribStopISO). Salary funds SIPs, so when
       // salary stops, contributions stop too.
@@ -10813,7 +10861,7 @@ function _renderNwInsights(p, idx, valDate) {
       ${stat('Emergency cover', I.emerg.toFixed(1) + ' months', 'cash after card dues + liquid investments, against a normal month (EMIs in, one-off costs out)')}
       ${stat('Financial independence', I.fiAge ? 'around age ' + I.fiAge : (I.fiIdx >= 0 ? escapeHtml(p.isos[I.fiIdx]) : 'after ' + escapeHtml(p.isos[p.isos.length - 1]) + ' (your plan ends then)'), `target: by ${I.retireAge} · ${Math.min(100, Math.round(I.cover / FI_MULTIPLE * 100))}% of ${FI_MULTIPLE}× living costs by then`)}
       ${I.wealth && I.wealth.par != null ? stat('Wealth position', I.wealth.par.toFixed(2) + '× par', `${_dcM(I.wealth.nw)} vs ${_dcM(I.wealth.bench)} benchmark (${I.wealth.mult.toFixed(1)}× a year's ${I.wealth.usingGross ? 'gross' : 'take-home'} at age ${I.wealth.age})`) : ''}
-      ${stat('Money lasts until', !I.retireOn ? 'retirement off' : (I.lastAge != null ? 'age ' + I.lastAge : (I.endAge ? 'beyond age ' + I.endAge : 'beyond your plan')), !I.retireOn ? 'turn retirement on in Rates &amp; Assumptions' : (I.lastAge != null ? 'salaries stop at retirement; savings run out then' : 'salaries stop at retirement; savings still last at the end of your plan'))}
+      ${stat('Money lasts until', !I.retireOn ? 'retirement off' : (I.lastAge != null ? 'age ' + I.lastAge : (I.endAge ? 'beyond age ' + I.endAge : 'beyond your plan')), !I.retireOn ? 'turn retirement on in Retirement' : (I.lastAge != null ? 'salaries stop at retirement; savings run out then' : 'salaries stop at retirement; savings still last at the end of your plan'))}
     </div>
     <div style="font-size:10.5px;color:var(--ink-muted);margin-top:8px;line-height:1.5;">Ages from your dates of birth (Edit balances). Financial independence = investments + cash − debts worth ${FI_MULTIPLE}× a year's living costs (spending without loan EMIs, since loans end and are already subtracted as debts); "on track" = your projected path reaches it by your retirement age (${I.retireAge}). Salaries stop at each person's retirement age. A guide, not advice.</div>
   </div>`;
@@ -13992,7 +14040,7 @@ function _dcBuildDetail(d) {
   const atAsked = evaluateDecisionAt(d, appetite, p.month);
   if (!atAsked) {
     return `<div class="card"><div class="card-head">Outside your horizon</div>
-      <div style="padding:12px 0;font-size:13px;color:var(--ink-muted);line-height:1.6;">${escapeHtml(p.month||'That month')} falls outside the projection window. Extend the horizon in Rates &amp; Assumptions, or pick an earlier month.</div></div>`;
+      <div style="padding:12px 0;font-size:13px;color:var(--ink-muted);line-height:1.6;">${escapeHtml(p.month||'That month')} falls outside the projection window. Extend the plan's end month, or pick an earlier month.</div></div>`;
   }
 
   const earliest = atAsked.ok ? { found:true, iso:p.month, result:atAsked, timeline:[{iso:p.month,label:atAsked.labels[atAsked.idx],ok:true,binding:atAsked.binding}] }
@@ -14704,10 +14752,10 @@ function _renderSettingsStrategyList() {
 function _saveSettingsRetirement() {
   const num = (id, def) => { const e=document.getElementById(id); const v=Number((e||{}).value); return isFinite(v)&&v>0?v:def; };
   if (!_dobOf(1)) state.p1CurrentAge = num('setP1Age', state.p1CurrentAge || 30);
-  state.p1RetireAge  = num('setP1Ret', 60);
+  if (document.getElementById('setP1Ret')) state.p1RetireAge = num('setP1Ret', state.p1RetireAge || 60);
   if (state.mode === 'partner') {
     if (!_dobOf(2)) state.p2CurrentAge = num('setP2Age', state.p2CurrentAge || 28);
-    state.p2RetireAge  = num('setP2Ret', 58);
+    if (document.getElementById('setP2Ret')) state.p2RetireAge = num('setP2Ret', state.p2RetireAge || 60);
   }
   state.lifeExpectancy = num('setLifeExp', 85);
   const pctEl = document.getElementById('setRetPct');
