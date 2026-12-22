@@ -2412,7 +2412,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.28';
+const APP_VERSION = '2026.12.03.29';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -10090,9 +10090,14 @@ function renderBudget() {
       const ym = isos[i];
       if (investActualByMonth[ym] && investActualByMonth[ym][inv.id]) hasActuals = true;
     }
-    if (!inv.monthlyContribution && !hasActuals) return;
+    // v2026.12.03.29: any planned contribution in the visible months gives the investment its own
+    // SIP row (base SIP, a scenario's revision, step-ups), not only a base SIP above zero. An
+    // investment whose SIP came only from a scenario (e.g. a Child Investment Plan) used to be
+    // missing here and from "residue after investments", though its balance and cash were right.
+    const plannedInWindow = slice.some(v => (Number(v) || 0) > 0.5);
+    if (!inv.monthlyContribution && !hasActuals && !plannedInWindow) return;
     const ov = overlayInvestmentContribRow(inv.id, slice);
-    contribRows.push({ label: inv.name, overlay: ov, revNote: revNote('invest:' + k), inst: { kind: 'investment', id: inv.id, name: inv.name } });
+    contribRows.push({ label: inv.name, overlay: ov, revNote: revNote('invest:' + k), inst: { kind: 'investment', id: inv.id, name: inv.name }, planned: plannedInWindow || inv.monthlyContribution > 0 });
   });
   // Re-derive cash contribution row from overlaid surplus + overlaid investment contribs.
   // For a past month: cashContrib = overlaidSurplus - sum(overlaid investment contribs for that month)
@@ -10139,15 +10144,10 @@ function renderBudget() {
   // We don't hard-code the IDs; we use monthlyContribution > 0 as the indicator of "scheduled".
   // An investment with no monthlyContribution but with actual contribs in the window is grouped
   // into the "Other one-time investments" row.
-  const scheduledInvRows = contribRows.filter(r => {
-    // r.label corresponds to an investment name; find the inv to check monthlyContribution
-    const inv = (p.investments || []).find(i => i.name === r.label);
-    return inv && inv.monthlyContribution > 0;
-  });
-  const oneTimeInvRows = contribRows.filter(r => {
-    const inv = (p.investments || []).find(i => i.name === r.label);
-    return !inv || !inv.monthlyContribution;
-  });
+  // Scheduled = any planned contribution in the window (base SIP or a scenario's); one-time = only
+  // actual entries with nothing planned.
+  const scheduledInvRows = contribRows.filter(r => r.planned);
+  const oneTimeInvRows = contribRows.filter(r => !r.planned);
   // Sum one-time investment contribs into a single row per month (display = sum, with optional breakdown in tooltip)
   const otherOneTimeRow = { numeric: new Array(n).fill(0), display: new Array(n).fill('') };
   for (let i = 0; i < n; i++) {
