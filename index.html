@@ -2412,7 +2412,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.29';
+const APP_VERSION = '2026.12.03.30';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -4603,8 +4603,16 @@ function _ooRowHtml(o) {
     <div class="field"><label>Amount</label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-oo="amount" min="0" step="any" value="${o.amount || ''}" /></div></div>
     <div class="field"><label>Repeats</label><select data-oo="frequency">${[['once','Once'],['monthly','Every month'],['yearly','Every year']].map(([v,l]) => `<option value="${v}" ${MON === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     <div class="field"><label>Until (optional)</label><input type="month" data-oo="endMonth" value="${o.endMonth || ''}" ${MON === 'once' ? 'disabled' : ''} /></div>
+    <div class="field" data-oo-growwrap style="${MON === 'once' ? 'display:none;' : ''}"><label>Yearly increase</label><div style="display:flex;gap:4px;"><select data-oo="growth"><option value="" ${!o.growth ? 'selected' : ''}>With inflation</option><option value="fixed" ${o.growth === 'fixed' ? 'selected' : ''}>Fixed</option><option value="custom" ${o.growth === 'custom' ? 'selected' : ''}>Custom %</option></select><input type="number" data-oo="growthPct" min="0" max="50" step="0.5" value="${o.growth === 'custom' ? +((Number(o.growthPct) || 0) * 100).toFixed(2) : ''}" placeholder="%" style="width:60px;${o.growth === 'custom' ? '' : 'display:none;'}" /></div></div>
     <button class="del-btn" data-oo-del title="Remove">×</button>
   </div>`;
+}
+// Yearly increase for a recurring planned one-off (v2026.12.03.30): with inflation (default),
+// fixed (e.g. a term-insurance premium) or a custom % (e.g. a health premium).
+function _ooGrowth(o, def) {
+  if (!o || o.growth === 'fixed') return o && o.growth === 'fixed' ? 0 : def;
+  if (o.growth === 'custom') return Math.max(0, Number(o.growthPct) || 0);
+  return def;
 }
 function _ooScenarioItems() {
   const out = [];
@@ -4644,7 +4652,9 @@ function openOneOffModal() {
   const wireRow = row => {
     row.querySelector('[data-oo-del]').addEventListener('click', () => row.remove());
     const f = row.querySelector('[data-oo="frequency"]'), e = row.querySelector('[data-oo="endMonth"]');
-    f.addEventListener('change', () => { e.disabled = f.value === 'once'; if (e.disabled) e.value = ''; });
+    f.addEventListener('change', () => { e.disabled = f.value === 'once'; if (e.disabled) e.value = ''; const gw = row.querySelector('[data-oo-growwrap]'); if (gw) gw.style.display = f.value === 'once' ? 'none' : ''; });
+    const gs = row.querySelector('[data-oo="growth"]'), gp = row.querySelector('[data-oo="growthPct"]');
+    if (gs && gp) gs.addEventListener('change', () => { gp.style.display = gs.value === 'custom' ? '' : 'none'; });
   };
   body.querySelectorAll('[data-oo-row]').forEach(wireRow);
   document.getElementById('ooAdd').addEventListener('click', () => {
@@ -4673,6 +4683,7 @@ function _ooSaveFromForm(close) {
     const id = r.dataset.ooId || ((kind === 'income' ? 'io_' : 'xo_') + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
     const item = { id, month, amount, note, frequency, repeat: frequency === 'yearly' };
     if (endMonth) item.endMonth = endMonth;
+    if (frequency !== 'once') { const gr = g('growth'); if (gr === 'fixed') item.growth = 'fixed'; else if (gr === 'custom') { item.growth = 'custom'; item.growthPct = Math.max(0, Number(g('growthPct')) || 0) / 100; } }
     (kind === 'income' ? inc : exp).push(item);
   });
   state.expenseOneOffs = exp; state.incomeOneOffs = inc;
@@ -4885,9 +4896,11 @@ function readRatesPanel(c) {
   });
   c.querySelectorAll('select[data-bump-key]').forEach(sel => {
     if (sel.dataset.bumpKey === 'exp') state.expenseBumpMonth = Number(sel.value) || 4;
+    if (sel.dataset.bumpKey === 'sip') state.sipStepMonth = Number(sel.value) || 4;
   });
   const cgTog = c.querySelector('.toggle[data-grow-contrib]');
   if (cgTog) state.growContributions = cgTog.classList.contains('on');
+  { const sp = document.getElementById('sipStepPct'); if (sp && sp.value !== '') { const v = Number(sp.value); if (isFinite(v) && v >= 0) state.sipStepPct = v / 100; } }
 }
 function readRates() { readRatesPanel(document.getElementById('rateEditor')); }
 
@@ -5117,9 +5130,10 @@ function renderRatesPanel(c, opts) {
 
   const expRow = document.createElement('div');
   expRow.className = 'rate-row';
-  expRow.innerHTML = `<div><div class="rate-name"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#e06060;margin-right:6px;"></span>Expense growth <span style="font-size:11px;color:var(--ink-muted);font-style:italic;">— inflation</span></div><div class="rate-note">applied to monthly expenses &amp; recurring one-offs</div></div><div class="rate-input-wrap"><input type="number" step="0.25" min="0" max="50" value="${((state.expenseGrowthRate ?? 0.06) * 100).toFixed(2)}" data-rate-key="expense" /><span>% p.a.</span></div>`;
+  expRow.innerHTML = `<div><div class="rate-name"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#e06060;margin-right:6px;"></span>Inflation <span style="font-size:11px;color:var(--ink-muted);font-style:italic;">— yearly expense increase</span></div><div class="rate-note">applied once a year (see the expense increase month) to monthly expenses and to recurring one-offs set to rise with inflation</div></div><div class="rate-input-wrap"><input type="number" step="0.25" min="0" max="50" value="${((state.expenseGrowthRate ?? 0.06) * 100).toFixed(2)}" data-rate-key="expense" /><span>% p.a.</span></div>`;
   c.appendChild(expRow);
-  _addBumpRow('Expense bump month', 'exp', state.expenseBumpMonth ?? 4, '#e06060');
+  _addBumpRow('Expense increase month', 'exp', state.expenseBumpMonth ?? 4, '#e06060');
+  _addBumpRow('SIP step-up month', 'sip', (typeof state.sipStepMonth === 'number') ? state.sipStepMonth : (state.expenseBumpMonth ?? 4), '#7fb069');
 
   // Cash rate
   const cashRow = document.createElement('div');
@@ -5130,7 +5144,8 @@ function renderRatesPanel(c, opts) {
   // Grow contributions toggle
   const cgWrap = document.createElement('div');
   cgWrap.style.cssText = 'margin-top:8px;';
-  cgWrap.innerHTML = `<div class="toggle ${state.growContributions !== false ? 'on' : ''}" data-grow-contrib><div class="toggle-info"><div class="name">Grow investment contributions with salary</div><div class="desc">Your SIPs, RDs, etc. rise with your pay: by the same raise, from the month it shows in your salary (household pay, weighted by each salary). Off: they stay flat.</div></div><div class="switch"></div></div>`;
+  cgWrap.innerHTML = `<div class="toggle ${state.growContributions !== false ? 'on' : ''}" data-grow-contrib><div class="toggle-info"><div class="name">Step up SIPs once a year</div><div class="desc">Once a year (the SIP step-up month, set below; by default with your expenses), all your SIPs, RDs and other monthly investments rise by this much. Off: they stay flat until you change them.</div></div><div class="switch"></div></div>
+    <div class="rate-row" style="margin-top:8px;"><div><div class="rate-name">SIP step-up</div><div class="rate-note">once a year; your salary growth rate is a common choice</div></div><div class="rate-input-wrap"><input type="number" id="sipStepPct" step="0.5" min="0" max="50" value="${(((typeof state.sipStepPct === 'number') ? state.sipStepPct : (Number(state.salaryGrowthRate) || 0.10)) * 100).toFixed(1)}" /><span>% a year</span></div></div>`;
   cgWrap.querySelector('.switch').addEventListener('click', () => cgWrap.querySelector('.toggle').classList.toggle('on'));
   c.appendChild(cgWrap);
 
@@ -5997,7 +6012,15 @@ function runProjection(overrides={}) {
   // with HOUSEHOLD pay: each person's raise path weighted by their base salary. They used to grow
   // at the expense rate from the expense increase month, which the toggle's label never said.
   const _w1 = Math.max(0, Number(state.p1Salary) || 0), _w2 = state.mode === 'partner' ? Math.max(0, Number(state.p2Salary) || 0) : 0;
-  const contribGrowthAt = (iso) => (_w1 + _w2) > 0 ? (_w1 * p1Growth(iso) + _w2 * p2Growth(iso)) / (_w1 + _w2) : p1Growth(iso);
+  // v2026.12.03.30: SIPs step up ONCE a year, in the SIP step-up month (April by default), by
+  // the SIP step-up % (your salary growth rate by default), counted the same way as the yearly
+  // expense increase. It used to follow each salary's raise month, weighted by salary, which
+  // made two steps a year when your raises fall in different months.
+  // Same convention as the expense increase month (the step applies from the month after the one
+  // set); by default the same month as your expenses, so both rise together.
+  const _sipStepMonth = (typeof state.sipStepMonth === 'number') ? state.sipStepMonth : (typeof state.expenseBumpMonth === 'number' ? state.expenseBumpMonth : 4);
+  const _sipStepPct = (typeof state.sipStepPct === 'number') ? state.sipStepPct : (Number(state.salaryGrowthRate) || 0.10);
+  const contribGrowthAt = (iso) => { const [y, m] = iso.split('-').map(Number); return Math.pow(1 + _sipStepPct, hikesForMonth({ y, m }, _sipStepMonth)); };
   const contribGrowthMul = months.map(m => contribGrowthAt(m.iso));
 
   // ---- BREAKDOWN SERIES (what the budget grid renders, also summed into totals) ----
@@ -6091,7 +6114,7 @@ function runProjection(overrides={}) {
         if (!passesEnd(iso)) break;
         const [cy] = iso.split('-').map(Number);
         const yearsSinceStart = Math.max(0, cy - oy);
-        target[i] += o.amount * Math.pow(1 + growthRate, yearsSinceStart) * multiplier;
+        target[i] += o.amount * Math.pow(1 + _ooGrowth(o, growthRate), yearsSinceStart) * multiplier;
       }
       return;
     }
@@ -6105,7 +6128,7 @@ function runProjection(overrides={}) {
         while (i < n) {
           const iso = months[i].iso;
           if (!passesEnd(iso)) break;
-          target[i] += o.amount * Math.pow(1 + growthRate, k) * multiplier;
+          target[i] += o.amount * Math.pow(1 + _ooGrowth(o, growthRate), k) * multiplier;
           i += 12; k++;
         }
       } else {
@@ -6135,7 +6158,7 @@ function runProjection(overrides={}) {
                 const iso = months[i].iso;
                 if (!passesEnd(iso)) break;
                 const yearsSinceOrig = year - oy;
-                target[i] += o.amount * Math.pow(1 + growthRate, yearsSinceOrig) * multiplier;
+                target[i] += o.amount * Math.pow(1 + _ooGrowth(o, growthRate), yearsSinceOrig) * multiplier;
                 i += 12; year++;
               }
               return;
@@ -9964,7 +9987,7 @@ function renderBudget() {
       if (o.repeat) {
         let k = 1, i = idxOrig + 12;
         while (i < p.isos.length) {
-          arr[i] += o.amount * Math.pow(1 + growthRate, k);
+          arr[i] += o.amount * Math.pow(1 + _ooGrowth(o, growthRate), k);
           i += 12; k++;
         }
       }
@@ -9978,7 +10001,7 @@ function renderBudget() {
           let i = ci, year = yr;
           while (i < p.isos.length) {
             const yrsSinceOrig = year - oy;
-            arr[i] += o.amount * Math.pow(1 + growthRate, yrsSinceOrig);
+            arr[i] += o.amount * Math.pow(1 + _ooGrowth(o, growthRate), yrsSinceOrig);
             i += 12; year++;
           }
           break;
