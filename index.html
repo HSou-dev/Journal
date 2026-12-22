@@ -2298,6 +2298,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
           <div style="font-size:12px;color:var(--ink-muted);line-height:1.6;margin-bottom:10px;">When a loan closes, the total interest, and how a prepayment or a higher EMI speeds it up. With one of your loans loaded, “Apply to projection” updates its plan.</div>
           <div id="emiCalcBody"></div>
           <div id="emiPrepayBox" style="margin-top:14px;"></div>
+          <div id="emiDpBox" style="margin-top:14px;"></div>
         </div>
       </div>
     </div>
@@ -2411,7 +2412,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.27';
+const APP_VERSION = '2026.12.03.28';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -13662,6 +13663,14 @@ function renderDecisionDetail() {
     finally { _dcMemo.active = false; }
     if (token !== _dcRenderToken) return;   // superseded by a newer request
     host.innerHTML = html;
+    const oc = host.querySelector('[data-dc-open-calc]');
+    if (oc) oc.addEventListener('click', () => {
+      const q = d.params || {}, price = Number(q.cost) || 0, down = Math.round(_dcDown(q)), yrs = Number(q.loanYears) || 0;
+      openLoanCalculator(null);
+      Object.assign(_emiCalcState, { origAmount: Math.max(0, price - down), downAmount: down, roiPct: (Number(q.loanRate) || 0) * 100, startYM: q.month || _emiCurrentYM(), totalY: Math.floor(yrs), totalM: Math.round((yrs % 1) * 12) });
+      { const st = _loanStanding(_emiCalcState); _emiCalcState.baselineEmi = st ? st.emi : 0; _emiCalcState.principal = st ? st.bal : 0; _emiCalcState.remMonths = st ? st.rem : 0; }
+      renderEmiCalc();
+    });
     const mkb = host.querySelector('[data-dc-mkscen]');
     if (mkb) mkb.addEventListener('click', () => {
       const p0 = d.params || {}, A0 = d.appetite || 'comfortable';
@@ -14026,7 +14035,8 @@ function _dcBuildDetail(d) {
     }
     html += `<div class="card" style="margin-bottom:16px;"><div class="card-head">Your limit in ${escapeHtml(askedLabel)} · ${escapeHtml(appName)}</div>${limBody}</div>`;
   }
-  try { html += _dcDownPaymentCard(d, appetite, askedLabel); } catch (e) { /* never block the answer */ }
+  // v2026.12.03.28: down payment vs investing now lives in the loan calculator
+  if (Number(p.loanYears) > 0 && Number(p.cost) > 0) html += `<div style="margin:-6px 0 16px;"><button class="btn ghost" data-dc-open-calc style="font-size:12px;padding:6px 12px;">Explore down payment vs investing in the loan calculator</button></div>`;
 
   // ---------- the four tests
   html += `<div class="card" style="margin-bottom:16px;"><div class="card-head">Why — the four tests · ${A.name} · buying in ${askedLabel}</div>
@@ -15184,8 +15194,54 @@ function renderEmiCalc() {
   _emiCalcRecompute();
 }
 
+// ---- Down payment or invest? in the loan calculator (v2026.12.03.28) -----------------------
+// For a new loan: every down payment from 20% to 100% of the price (plus yours), with the money
+// not put down going into one of your own instruments. Each option is compared with paying the
+// whole price upfront, when the loan ends: what the money kept grows to after tax, minus every
+// EMI paid (valued at the same rate). Above the loan's rate after tax a smaller down payment wins.
+let _emiDpInto = null;
+function _renderDpBox() {
+  const box = document.getElementById('emiDpBox'); if (!box) return;
+  const s0 = _emiCalcState;
+  const price = (Number(s0.origAmount) || 0) + (Number(s0.downAmount) || 0), roi = Number(s0.roiPct) || 0, n = (Number(s0.totalY) || 0) * 12 + (Number(s0.totalM) || 0);
+  if (s0.loanId !== '' || !(price > 0) || !(roi > 0) || !(n > 0)) { box.innerHTML = ''; return; }
+  const L = roi / 100, yrs = n / 12, pct = x => (x * 100).toFixed(1) + '%';
+  const mine = _dcMyInstruments().map(m => Object.assign({}, m, { after: _dcAfterTax(m, yrs) }));
+  let pick = _emiDpInto ? mine.find(m => m.id === _emiDpInto) : null;
+  if (!pick) pick = mine.slice().sort((a, b) => b.after - a.after)[0];
+  const r = pick.after, m = r / 12, g = Math.pow(1 + m, n), fvAnn = m > 0 ? (g - 1) / m : n;
+  const emiOf = loan => loan > 0 ? computeEMI(loan, L, yrs) : 0;
+  const yours = Math.round(Number(s0.downAmount) || 0);
+  const downs = Array.from(new Set([0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1].map(f => Math.round(price * f / 1000) * 1000).concat(yours > 0 ? [yours] : []))).filter(x => x <= price).sort((a, b) => a - b);
+  const rows = downs.map(D => { const kept = price - D, emi = emiOf(price - D); return { D, kept, emi, interest: emi * n - (price - D), gain: kept * g - emi * fvAnn, yours: D === yours }; });
+  const best = rows.reduce((a, b) => (b.gain > a.gain ? b : a));
+  const maxAbs = Math.max(1, ...rows.map(x => Math.abs(x.gain)));
+  const startYM = s0.startYM || _emiCurrentYM(), endLabel = _emiFmtYM(_emiShiftYM(startYM, n - 1));
+  const beats = r > L;
+  const sentence = beats
+    ? `<strong>${escapeHtml(pick.name)}</strong> earns <strong>${pct(r)}</strong> after tax, more than your <strong>${pct(L)}</strong> loan, so the less you put down, the better off you are by ${escapeHtml(endLabel)}, as long as you can carry the bigger EMI.`
+    : `<strong>${escapeHtml(pick.name)}</strong> earns <strong>${pct(r)}</strong> after tax, less than your <strong>${pct(L)}</strong> loan, so every extra rupee you put down saves more than it would earn there. Putting more down is better.`;
+  const bar = x => { const w = Math.round(Math.abs(x.gain) / maxAbs * 100); const pos = x.gain >= 0;
+    return `<div data-dp-row style="display:grid;grid-template-columns:minmax(120px,1.1fr) 2fr;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line);${x === best ? 'background:var(--accent-soft);' : ''}">
+      <div style="font-size:12px;line-height:1.4;"><strong>${Math.round(x.D / price * 100)}% down</strong> ${x.yours ? '<span style="font-size:10px;color:var(--ink-muted);">(yours)</span>' : ''}${x === best ? ' <span style="font-size:10px;color:var(--accent-bright);">best</span>' : ''}<div style="font-size:10.5px;color:var(--ink-muted);">${fmtMoney(x.D, true)} down · EMI ${x.emi ? fmtMoney(Math.round(x.emi), true) : '—'}${x.kept ? ' · ' + fmtMoney(x.kept, true) + ' kept' : ''}</div></div>
+      <div style="display:flex;align-items:center;gap:6px;"><div style="flex:1;height:14px;background:var(--line);border-radius:7px;position:relative;overflow:hidden;"><div style="position:absolute;top:0;bottom:0;${pos ? 'left:50%' : 'right:50%'};width:${w / 2}%;background:${pos ? 'var(--accent-bright)' : 'var(--red)'};"></div><div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--ink-muted);"></div></div>
+        <span style="font-size:11.5px;font-family:'JetBrains Mono',monospace;min-width:84px;text-align:right;color:${pos ? 'var(--accent-bright)' : 'var(--red)'};">${x.D === price ? '±₹0' : (pos ? '+' : '−') + fmtMoney(Math.abs(Math.round(x.gain)), true)}</span></div></div>`; };
+  box.innerHTML = `<div class="card" data-emi-dp>
+    <div class="card-head">Down payment or invest?</div>
+    <div style="font-size:12.5px;line-height:1.6;margin-bottom:8px;">${sentence}</div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;margin-bottom:8px;">Money not put down goes to: <select data-emi-dp-into style="padding:4px 6px;font-size:12px;max-width:100%;">${mine.map(x => `<option value="${escapeHtml(x.id)}" ${x.id === pick.id ? 'selected' : ''}>${escapeHtml(x.name)} · ${pct(x.after)} after tax</option>`).join('')}</select></div>
+    <div style="font-size:11.5px;color:var(--ink-muted);margin-bottom:4px;">How much better or worse off you are in ${escapeHtml(endLabel)} (when the loan ends) than paying the whole ${fmtMoney(price, true)} upfront:</div>
+    ${rows.map(bar).join('')}
+    <details style="margin-top:10px;"><summary style="cursor:pointer;font-size:12px;color:var(--ink-dim);">Your instruments and how they are taxed</summary>
+      <div style="margin-top:6px;">${mine.map(x => `<div style="display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:5px 0;border-top:1px solid var(--line);font-size:12px;"><span>${escapeHtml(x.name)}${x.liquid ? '' : ' <span style="font-size:10px;color:var(--ink-muted);">(not liquid)</span>'}</span><span style="font-family:'JetBrains Mono',monospace;">${pct(x.rate)} → ${pct(x.after)} <span style="color:${x.after > L ? 'var(--accent-bright)' : 'var(--red)'};">${x.after > L ? 'beats' : 'below'} ${pct(L)}</span></span><span style="grid-column:1 / -1;font-size:11px;color:var(--ink-muted);">${escapeHtml(x.note)}</span></div>`).join('')}</div>
+    </details>
+    <div style="font-size:10.5px;color:var(--ink-muted);margin-top:8px;line-height:1.5;">Each option keeps the money you don't put down in the chosen place and pays the EMI for the rest; the bar is what that leaves you with at the end of the loan, compared with no loan at all. Rates from Edit balances; tax at your 30% slab (interest 31.2%, long-term gains 13%; car-loan interest has no tax benefit). Whether you can carry the EMI is judged in Decisions. A guide, not advice.</div>
+  </div>`;
+  const sel = box.querySelector('[data-emi-dp-into]'); if (sel) sel.addEventListener('change', () => { _emiDpInto = sel.value; _renderDpBox(); });
+}
+
 function _emiCalcRecompute() {
-  setTimeout(() => { try { _renderPrepayBox(); } catch (e) {} }, 0);
+  setTimeout(() => { try { _renderPrepayBox(); } catch (e) {} try { _renderDpBox(); } catch (e) {} }, 0);
   const s = _emiCalcState;
   const cur = currencySymbol();
   const resultEl = document.getElementById('emiCalcResult');
