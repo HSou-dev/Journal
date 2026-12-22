@@ -2416,7 +2416,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.34';
+const APP_VERSION = '2026.12.03.36';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -12524,10 +12524,10 @@ function _dcOwnership(p, price) {
   const ideal = Math.max(0, (without - upkeep - running) / perRupee);
   return { F, U, valueLost, interest, insurance, upkeep, running, own, without, perKm: own / Math.max(1, U.total), ideal };
 }
-function _dcRunWith(d, cand) {
+function _dcRunWith(d, cand, horizonEnd) {
   const own = d.scenarioId || null, keep = state.emis;
   if (own) state.emis = (state.emis || []).filter(e => !(e && e.fromScenario === own));
-  try { return runProjection({ scenarios: _dcBackdrop(own).concat(cand ? [cand] : []), excludeScenarioIds: own ? [own] : [] }); }
+  try { return runProjection(Object.assign({ scenarios: _dcBackdrop(own).concat(cand ? [cand] : []), excludeScenarioIds: own ? [own] : [] }, horizonEnd ? { horizonEnd } : {})); }
   finally { state.emis = keep; }
 }
 function _dcCandidate(d, amount) {
@@ -12548,7 +12548,11 @@ function _dcSense(d) {
   const p = d.params || {}, kind = p.purchaseKind || 'car';
   if (!/^\d{4}-\d{2}$/.test(p.month || '')) return null;
   return _dcMemoGet('sense|' + JSON.stringify(p) + '|' + (d.scenarioId || ''), () => {
-    const base = _dcRunWith(d, null);
+    // Speed (v2026.12.03.35): apart from Invest more (which looks at independence), the sense check
+    // looks at most a few years ahead, so project only that far.
+    const _lookM = Math.max(12, (Number(p.loanYears) || 0) * 12, 36) + 3;
+    const _hz = kind === 'invest' ? null : shiftMonth(p.month, _lookM);
+    const base = _dcRunWith(d, null, _hz);
     const i0 = base.isos.indexOf(p.month); if (i0 < 0) return null;
     // take-home: average regular monthly income over the 12 months from the start (one-off income left out)
     let th = 0, cnt = 0; for (let i = i0; i < Math.min(base.isos.length, i0 + 12); i++) { th += (base.totalIncome[i] || 0) - ((base.oneOffIncSeries || [])[i] || 0); cnt++; }
@@ -12570,7 +12574,7 @@ function _dcSense(d) {
       for (let i = j0; i >= 0 && i < Math.min(pr.isos.length, j0 + contMonths); i++) { a += (pr.p1Series || [])[i] || 0; b += (pr.p2Series || [])[i] || 0; }
       return b > 0 && b <= a ? 'p2' : 'p1';
     };
-    const contOk = a => { const pr = _dcRunWith(d, _dcCandidate(d, a)); const j0 = pr.isos.indexOf(p.month); if (j0 < 0) return true;
+    const contOk = a => { const pr = _dcRunWith(d, _dcCandidate(d, a), _hz); const j0 = pr.isos.indexOf(p.month); if (j0 < 0) return true;
       const lumps = _dcOneOffSeries(pr), lost = contWhoFor(pr) === 'p2' ? (pr.p2Series || []) : (pr.p1Series || []);
       for (let i = j0; i < Math.min(pr.isos.length, j0 + contMonths); i++) {
         const income = (pr.totalIncome[i] || 0) - ((pr.oneOffIncSeries || [])[i] || 0) - (lost[i] || 0);
@@ -12964,6 +12968,7 @@ const DC_CONSTRAINTS = ['emiVsSurplus','leverage','liquidity'];
 // Principal still owed on every loan in month i (from each loan's EMI, rate and months left; not
 // the EMIs-with-interest still to pay), and what you own: investments + cash after card dues +
 // property. extraParams gives the params of scenarios not in state (the purchase being tested).
+const _dcChainCache = new WeakMap();   // projection -> its cash chain (worked out once)
 function _dcLoansVsAssets(proj, i, extraParams) {
   const pv = (emi, n, rate) => { if (!(emi > 0) || !(n > 0)) return 0; const m = (Number(rate) || 0.09) / 12; return m > 0 ? emi * (1 - Math.pow(1 + m, -n)) / m : emi * n; };
   let owed = 0; const items = [];
@@ -12978,7 +12983,8 @@ function _dcLoansVsAssets(proj, i, extraParams) {
     if (v > 0.5) { owed += v; items.push([b.scenarioId === '__dc__' ? 'This purchase' : b.scenarioName, v]); }
   }));
   const invs = (proj.investments || []).reduce((t, v) => t + (((proj.bal || {})[v.id + '_' + v.name] || [])[i] || 0), 0);
-  const cash = (projectSavingsChain(proj)[i] || 0) + ((proj.liabSeries || [])[i] || 0);
+  if (!_dcChainCache.has(proj)) _dcChainCache.set(proj, projectSavingsChain(proj));
+  const cash = (_dcChainCache.get(proj)[i] || 0) + ((proj.liabSeries || [])[i] || 0);
   const prop = (proj.scAssetSeries || [])[i] || 0;
   return { owed, items, assets: invs + cash + prop, invs, cash, prop };
 }
@@ -13226,10 +13232,14 @@ function _evaluateDecisionAtRaw(dec, appetiteKey, monthIso) {
   if (own) state.emis = (state.emis || []).filter(e => !(e && e.fromScenario === own));
   let withD;
   try {
-    withD = runProjection({
+    // Speed (v2026.12.03.35): the checks look from the purchase to the loan's end, so project only
+    // to 3 months past it (the margin keeps a cost starting near the edge from looking like a
+    // one-off). A purchase without a loan still projects the whole plan.
+    const _yrs0 = Number(p.loanYears) || 0;
+    withD = runProjection(Object.assign({
       scenarios: _dcBackdrop(own).concat([{ id:'__dc__', type:'house', enabled:true, name:dec.name||'Decision', params:p }]),
       excludeScenarioIds: own ? [own] : []
-    });
+    }, _yrs0 > 0 ? { horizonEnd: shiftMonth(monthIso, _yrs0 * 12 + 3) } : {}));
   } finally { state.emis = _emisKeep; }
 
   const idx = withD.isos.indexOf(monthIso);
@@ -14142,8 +14152,8 @@ function _dcBuildDetail(d) {
 
   const earliest = atAsked.ok ? { found:true, iso:p.month, result:atAsked, timeline:[{iso:p.month,label:atAsked.labels[atAsked.idx],ok:true,binding:atAsked.binding}] }
                               : findEarliestFeasible(d, appetite, p.month);
-  const maxNow = findMaxAffordable(d, appetite, p.month);
   const lim = findMaxAtYourDown(d, appetite, p.month);
+  const maxNow = lim.none ? findMaxAffordable(d, appetite, p.month) : 0;   // only shown when no loan passes
   _dcLimNote = lim;
   const base = decisionBaseline(d.scenarioId);
   const askedLabel = atAsked.labels[atAsked.idx];
@@ -14304,6 +14314,16 @@ function initDecisionsUI() {
   const save = document.getElementById('dcEditSave');
   if (save) save.addEventListener('click', () => {
     if (!_dcDraft) return;
+    // v2026.12.03.36: read every field straight from the form, so an edit is never lost when a
+    // field's own change event has not fired yet (e.g. Save tapped with the in-app keyboard open).
+    { const F = document.getElementById('dcEditFields');
+      if (F) {
+        F.querySelectorAll('[data-dcp]').forEach(el => { const key = el.dataset.dcp; if (key === 'preset') return;
+          let v = (el.tagName === 'SELECT' || el.type === 'month') ? el.value : (el.value === '' ? 0 : (parseFloat(el.value) || 0));
+          if (key === 'loanRate') v = v / 100; _dcDraft.params[key] = v; });
+        F.querySelectorAll('[data-dcp-text]').forEach(el => { _dcDraft.params[el.dataset.dcpText] = el.value; });
+        F.querySelectorAll('[data-dcf]').forEach(el => { _dcDraft[el.dataset.dcf] = el.value; });
+      } }
     // Only initialise when genuinely absent. Reassigning [] unconditionally would
     // silently discard every saved decision if state were ever mid-reload.
     if (!state.decisions) state.decisions = [];
@@ -14315,6 +14335,8 @@ function initDecisionsUI() {
     closeScModal('dcEditModal');
     if (typeof renderScenarios === 'function') renderScenarios();
     _dcDraft = null; _dcEditingId = null;
+    // Never show the old answer as if it were current while the new one is worked out.
+    { const host = document.getElementById('dcDetail'); if (host) host.innerHTML = '<div class="card" data-dc-recalc style="color:var(--ink-muted);font-style:italic;">Recalculating with your new figures…</div>'; }
     renderDecisions();
   });
 
