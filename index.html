@@ -2416,7 +2416,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.33';
+const APP_VERSION = '2026.12.03.34';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -2766,6 +2766,12 @@ function migrateState(s) {
     if (!s._retire60Set) {
       s.retEnabled = true; s.p1RetireAge = 60; if (s.mode === 'partner') s.p2RetireAge = 60;
       s._retire60Set = true;
+    }
+    // v2026.12.03.34: your custom "New House EMI" is support for your parents' home loan, not your
+    // loan or asset: renamed once so the app no longer calls it an EMI (amounts unchanged).
+    if (!s._parentSupportRenamed) {
+      (s.scenarios || []).forEach(sc => { if (sc && sc.type === 'custom' && /^\s*new house emi\s*$/i.test(sc.name || '')) sc.name = 'Parent support (house loan)'; });
+      s._parentSupportRenamed = true;
     }
     if (!s._invStepPerInv) {
       const hhOn = s.growContributions !== false;
@@ -12355,15 +12361,15 @@ const DC_LIMITS = {
 const DECISION_APPETITES = {
   comfortable: {
     name:'Comfortable', salaryCap:0.15, surplusCap:0.50, minBuffer:15000, floorMonths:6,
-    debtCap:0.30, rules:'EMI within 15% of income and half your spare cash · all EMIs within 30% of income · 6 months of cover intact'
+    debtCap:0.30, assetCap:0.30, rules:'EMI within half your spare cash · loans within 30% of what you own · 6 months of cover intact'
   },
   balanced: {
     name:'Balanced', salaryCap:0.20, surplusCap:0.62, minBuffer:10000, floorMonths:4.5,
-    debtCap:0.40, rules:'EMI within 20% of income and 62% of spare cash · all EMIs within 40% of income · 4.5 months of cover intact'
+    debtCap:0.40, assetCap:0.50, rules:'EMI within 62% of spare cash · loans within 50% of what you own · 4.5 months of cover intact'
   },
   aggressive: {
     name:'Aggressive', salaryCap:0.26, surplusCap:0.78, minBuffer:5000, floorMonths:3,
-    debtCap:0.50, rules:'EMI within 26% of income and 78% of spare cash · all EMIs within 50% of income · 3 months of cover intact'
+    debtCap:0.50, assetCap:0.70, rules:'EMI within 78% of spare cash · loans within 70% of what you own · 3 months of cover intact'
   }
 };
 
@@ -12748,6 +12754,33 @@ function _dcFutureCard(d) {
 }
 function p_month_label(d) { return (d.params && d.params.month) || 'the start'; }
 
+// ---- Your two numbers (v2026.12.03.34): the maximum viable (money only) and the sensible amount
+// (risk and fit), with your figure placed between them.
+function _dcTwoNumbersCard(d, maxVal, maxNote, unit) {
+  let S = null; try { S = _dcSense(d); } catch (e) {}
+  const u = unit || '', fmt = v => _dcM(Math.max(0, v)) + u;
+  const sensRaw = S ? (S.invest ? S.range[1] : S.sensible) : null;
+  // The sensible amount never exceeds what is viable: capped at the maximum, with a note.
+  const capped = sensRaw != null && maxVal != null && maxVal > 0 && sensRaw > maxVal + 0.5;
+  const sens = capped ? maxVal : sensRaw;
+  const mine = S ? S.mine : 0;
+  let where = '';
+  if (mine > 0 && maxVal != null) {
+    if (mine > maxVal + 0.5) where = `<span style="color:var(--red);">above the maximum: not viable at this risk level</span>`;
+    else if (sens != null && mine > sens + 0.5) where = `<span style="color:var(--gold-bright);">between the two: viable, above the sensible amount</span>`;
+    else where = `<span style="color:var(--accent-bright);">within the sensible amount ✓</span>`;
+  }
+  const box = (lbl, v, note, col) => `<div style="flex:1;min-width:150px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;"><div style="font-size:10.5px;color:var(--ink-muted);text-transform:uppercase;letter-spacing:.05em;">${lbl}</div><div style="font-size:22px;font-family:'Fraunces',serif;font-weight:600;color:${col};margin-top:2px;">${v}</div><div style="font-size:11px;color:var(--ink-muted);margin-top:2px;line-height:1.4;">${note}</div></div>`;
+  return `<div class="card" data-dc-two style="margin-bottom:16px;">
+    <div class="card-head">Your two numbers</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;">
+      ${box('Maximum viable', maxVal != null ? (maxVal > 0 ? fmt(maxVal) : 'not viable') : '—', maxNote || 'the most that passes every money check', 'var(--ink)')}
+      ${box('Sensible amount', sens != null ? fmt(sens) : '—', capped ? `capped at the maximum; the guidelines alone would allow ${fmt(sensRaw)}` : 'what makes sense: usage, income, wealth and risk', 'var(--accent-bright)')}
+    </div>
+    ${mine > 0 ? `<div style="font-size:13px;margin-top:10px;">You're considering <strong>${fmt(mine)}</strong>: ${where}.</div>` : ''}
+  </div>`;
+}
+
 function _dcBuildCostDetail(d) {
   const p = d.params || {}, appetite = d.appetite || 'comfortable', A = DECISION_APPETITES[appetite];
   const res = _dcCostCapacity(p, appetite);
@@ -12923,7 +12956,32 @@ function _dcInvestMakeScenario(d, amount) {
 // v2026.12.03.33: four independent tests for a purchase with a loan: this EMI vs income, this EMI
 // vs spare cash, ALL EMIs vs income (total debt burden, as lenders judge it), and emergency cover.
 // 'Money left over' was removed: it reads the same monthly cash flow as the spare-cash test.
-const DC_CONSTRAINTS = ['emiVsIncome','emiVsSurplus','debt','liquidity'];
+// v2026.12.03.34: the maximum viable amount is set by three checks, each a different angle:
+// monthly cash flow (this EMI vs spare cash, every month: current and projected), debt vs assets
+// (principal still owed on every loan vs investments + cash + property), and emergency cover
+// (every month, including upcoming one-off costs).
+const DC_CONSTRAINTS = ['emiVsSurplus','leverage','liquidity'];
+// Principal still owed on every loan in month i (from each loan's EMI, rate and months left; not
+// the EMIs-with-interest still to pay), and what you own: investments + cash after card dues +
+// property. extraParams gives the params of scenarios not in state (the purchase being tested).
+function _dcLoansVsAssets(proj, i, extraParams) {
+  const pv = (emi, n, rate) => { if (!(emi > 0) || !(n > 0)) return 0; const m = (Number(rate) || 0.09) / 12; return m > 0 ? emi * (1 - Math.pow(1 + m, -n)) / m : emi * n; };
+  let owed = 0; const items = [];
+  (state.emis || []).forEach(e => { const sch = emiScheduleFor(e, proj.months); if (!sch || i < sch.startIdx || i > sch.endIdx) return;
+    const endIso = _emiEndIso(e) || proj.isos[sch.endIdx]; const [ey, em] = endIso.split('-').map(Number), [y, m] = proj.isos[i].split('-').map(Number);
+    const left = (ey * 12 + em) - (y * 12 + m); const v = pv(sch.amounts[i] || 0, left, e.roi); if (v > 0.5) { owed += v; items.push([e.name || 'Loan', v]); } });
+  (proj.scenarioBreakdowns || []).forEach(b => (b.rows || []).forEach(r => {
+    if (r.kind !== 'liability' || !r.loanEmi || !r.values) return;
+    const still = -(r.values[i] || 0); if (!(still > 0.5)) return;
+    const sc = (extraParams && extraParams[b.scenarioId]) ? { params: extraParams[b.scenarioId] } : (state.scenarios || []).find(x => x.id === b.scenarioId);
+    const v = pv(r.loanEmi, Math.round(still / r.loanEmi), sc && sc.params && sc.params.loanRate);
+    if (v > 0.5) { owed += v; items.push([b.scenarioId === '__dc__' ? 'This purchase' : b.scenarioName, v]); }
+  }));
+  const invs = (proj.investments || []).reduce((t, v) => t + (((proj.bal || {})[v.id + '_' + v.name] || [])[i] || 0), 0);
+  const cash = (projectSavingsChain(proj)[i] || 0) + ((proj.liabSeries || [])[i] || 0);
+  const prop = (proj.scAssetSeries || [])[i] || 0;
+  return { owed, items, assets: invs + cash + prop, invs, cash, prop };
+}
 // Every EMI running in month i: your loans, purchase-scenario loans (including the one being
 // tested), and custom monthly costs named as an EMI or a loan (e.g. "New House EMI").
 function _dcAllEmisAt(proj, i) {
@@ -12932,12 +12990,13 @@ function _dcAllEmisAt(proj, i) {
   (state.emis || []).forEach(e => { const sch = emiScheduleFor(e, proj.months); if (sch && i >= sch.startIdx && i <= sch.endIdx) add(e.name || 'Loan', sch.amounts[i] || 0); });
   (proj.scenarioBreakdowns || []).forEach(b => (b.rows || []).forEach(r => {
     if (r.kind !== 'expense' || !r.values) return;
-    const isLoanRow = r.label === 'EMI' || (/\bEMI\b|\bloan\b/i.test((b.scenarioName || '') + ' ' + (r.label || '')) && r.recurring !== false && !r.lump && !/down payment|upfront/i.test(r.label || ''));
+    const isLoanRow = r.label === 'EMI';   // real loans only; a custom monthly cost is never treated as a loan by its name
     if (isLoanRow) add((b.scenarioId === '__dc__' ? 'This purchase' : b.scenarioName) + (r.label === 'EMI' ? '' : ' · ' + r.label), r.values[i] || 0);
   }));
   return { total, items };
 }
 const DC_LABEL = {
+  leverage:'Debt vs assets',
   debt:'All EMIs vs income',
   emiVsIncome:'EMI vs income',
   emiVsSurplus:'EMI vs spare cash',
@@ -13208,11 +13267,10 @@ function _evaluateDecisionAtRaw(dec, appetiteKey, monthIso) {
     const floor   = A.floorMonths * outflow;
     const cash    = liquid[i] || 0;
 
-    const allE = _dcAllEmisAt(withD, i);
+    const lev = _dcLoansVsAssets(withD, i, { '__dc__': dec.params });
     const slacks = {
-      emiVsIncome:  (A.salaryCap  * income) - emi,
       emiVsSurplus: (A.surplusCap * preEmi) - emi,
-      debt:         ((A.debtCap || 0.4) * income) - allE.total,
+      leverage:     ((A.assetCap || 0.5) * lev.assets) - lev.owed,
       liquidity:    cash - floor
     };
 
@@ -13236,7 +13294,7 @@ function _evaluateDecisionAtRaw(dec, appetiteKey, monthIso) {
           cashOnly: (liquid[i] || 0) - (liqInv[i] || 0),
           liquidInv: liqInv[i] || 0,
           scenAt: _dcScenAt(withD, i, '__dc__'),
-          allEmis: allE.total, emiItems: allE.items
+          owed: lev.owed, assets: lev.assets, loanItems: lev.items, invs: lev.invs, cashAll: lev.cash, prop: lev.prop
         };
       }
     }
@@ -13963,6 +14021,14 @@ function _dcTestBlock(k, w, A, at) {
          + ((_dcLimNote && !_dcLimNote.none && _dcLimNote.binding && _dcLimNote.binding.test !== 'emiVsSurplus')
             ? `<div style="font-size:11.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">Every test together limits this EMI to <strong>${_dcM(_dcLimNote.maxEmi)}</strong>, set by ${DC_LABEL[_dcLimNote.binding.test].toLowerCase()} in ${escapeHtml(_dcLimNote.binding.iso)}${_dcLimNote.binding.test === 'buffer' ? ' (which keeps your SIPs funded)' : ''}.</div>`
             : (_dcLimNote && _dcLimNote.none ? `<div style="font-size:11.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">This ceiling is for this test only; another test fails even with no loan (see "Your limit" above).</div>` : ''));
+  } else if (k === 'leverage') {
+    rule = `What you still owe on all loans (principal, this one included) should stay within ${Math.round((A.assetCap || 0.5) * 100)}% of what you own: investments, cash and property.`;
+    body = line('What you own that month', _dcM(w.assets), {bold:true})
+         + line('investments', _dcM(w.invs), {sub:true,tight:true}) + line('cash after card dues', _dcM(w.cashAll), {sub:true,tight:true}) + (w.prop ? line('property', _dcM(w.prop), {sub:true,tight:true}) : '')
+         + line('Ceiling at ' + Math.round((A.assetCap || 0.5) * 100) + '%', _dcM((A.assetCap || 0.5) * w.assets))
+         + (w.loanItems || []).map(([nm, v]) => line(escapeHtml(nm), '− ' + _dcM(v), {sub:true,tight:true})).join('')
+         + line('Still owed on all loans', '− ' + _dcM(w.owed || 0))
+         + line(pass?'Room to spare':'Over by', _dcM(Math.abs(w.slack)), {rule:true,bold:true,col:pass?'var(--accent-bright)':'var(--red)'});
   } else if (k === 'debt') {
     rule = `All your EMIs together, this one included, should stay within ${Math.round((A.debtCap || 0.4) * 100)}% of what you earn that month: the way lenders judge your total debt burden.`;
     body = line('Take-home that month', _dcM(w.income), {bold:true})
@@ -14061,8 +14127,8 @@ function _askAboutScenario(scId) {
 }
 
 function _dcBuildDetail(d) {
-  if (d.params && d.params.purchaseKind === 'invest') return _dcBuildInvestDetail(d) + _dcSenseCard(d) + _dcFutureCard(d);
-  if (d.params && (d.params.purchaseKind === 'monthly' || d.params.purchaseKind === 'oneoff')) return _dcBuildCostDetail(d) + _dcSenseCard(d) + _dcFutureCard(d);
+  if (d.params && d.params.purchaseKind === 'invest') { let mx = null; try { const r = _dcInvestCapacity(d.params, d.appetite || 'comfortable', d.params.month); mx = r && !r.error ? (r.max || 0) : null; } catch (e) {} return _dcTwoNumbersCard(d, mx, 'the largest SIP that passes every money check', '/mo') + _dcBuildInvestDetail(d) + _dcSenseCard(d) + _dcFutureCard(d); }
+  if (d.params && (d.params.purchaseKind === 'monthly' || d.params.purchaseKind === 'oneoff')) { let mx = null; try { const r = _dcCostCapacity(d.params, d.appetite || 'comfortable'); mx = r && !r.error ? (r.none ? 0 : r.max) : null; } catch (e) {} return _dcTwoNumbersCard(d, mx, 'the most that passes every money check', d.params.purchaseKind === 'monthly' ? '/mo' : '') + _dcBuildCostDetail(d) + _dcSenseCard(d) + _dcFutureCard(d); }
   const p = d.params || {};
   const kind = DECISION_KINDS[p.purchaseKind] || DECISION_KINDS.other;
   const appetite = d.appetite || 'comfortable';
@@ -14112,7 +14178,7 @@ function _dcBuildDetail(d) {
               : _dcNoPriceWorks(atAsked, askedLabel));
   }
 
-  let html = `<div class="card" style="margin-bottom:16px;border-left:3px solid ${hCol};">
+  let html = _dcTwoNumbersCard(d, lim.none ? 0 : lim.maxCost, lim.none ? 'no loan amount passes every check in this month' : `at your ${_dcM(lim.down)} down, ${lim.yrs} yr @ ${(lim.rate * 100).toFixed(2)}% (largest EMI ${_dcM(lim.maxEmi)})`) + `<div class="card" style="margin-bottom:16px;border-left:3px solid ${hCol};">
     <div style="font-family:'Fraunces',serif;font-size:19px;color:${hCol};margin-bottom:7px;line-height:1.3;">${hTitle}</div>
     <div style="font-size:13px;color:var(--ink-muted);line-height:1.7;">${hBody}</div>
   </div>`;
@@ -14185,6 +14251,10 @@ function _dcNoPriceWorks(at, askedLabel) {
   if (at.binding === 'liquidity') {
     return 'No price clears it in ' + askedLabel + ', because the block is cash rather than the monthly payment: '
          + 'the deposit itself would break your emergency cover. A smaller deposit, or simply more time to build savings, is what moves this — not a cheaper purchase.';
+  }
+  if (at.binding === 'leverage') {
+    return 'No price clears it in ' + askedLabel + ' with a loan: what you already owe is high next to what you own. '
+         + 'A bigger down payment, waiting while your investments grow, or paying a loan down first would each help.';
   }
   if (at.binding === 'debt') {
     return 'No price clears it in ' + askedLabel + ' with a loan: your other EMIs already take up most of your debt allowance. '
