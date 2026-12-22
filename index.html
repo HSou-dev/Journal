@@ -1775,10 +1775,6 @@ tr:hover td { background: rgba(255,255,255,0.01); }
       <div class="panel-head"><span class="panel-num">No. 05</span><span class="panel-divider"></span><span class="panel-num">Wealth</span></div>
       <h2 class="panel-title">Your <em>investments</em> today.</h2>
       <p class="panel-desc">Current balance for each instrument plus your typical monthly contribution. Mark each one as liquid or illiquid — you can adjust anytime.</p>
-      <div id="invStepBox" style="border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:12.5px;">
-        <label style="display:flex;gap:8px;align-items:center;font-weight:600;"><input type="checkbox" id="invSipOn" /> Step up SIPs once a year</label>
-        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;">by <input type="number" id="invSipPct" min="0" max="50" step="0.5" style="width:80px;" /> % a year, set each <select id="invSipMonth"></select> <span style="font-size:11px;color:var(--ink-muted);">(applies from the month after; each investment below can instead be fixed or use its own %)</span></div>
-      </div>
       <div class="repeater-wrap" id="investmentList"></div>
       <button class="add-btn" id="addInvestment">+ Add another investment / account</button>
       <div class="callout" style="margin-top:20px;"><strong>Note.</strong> Investments are wealth-building instruments — Mutual Funds, FDs, PPF, Stocks, Gold, etc. Your day-to-day cash (Salary &amp; Savings accounts) goes in the next step. <strong>"Liquid"</strong> means you can access the money quickly without material loss; equity funds and crypto are usually liquid, PPF and real estate aren't.</div>
@@ -2420,7 +2416,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.31';
+const APP_VERSION = '2026.12.03.32';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -2770,6 +2766,19 @@ function migrateState(s) {
     if (!s._retire60Set) {
       s.retEnabled = true; s.p1RetireAge = 60; if (s.mode === 'partner') s.p2RetireAge = 60;
       s._retire60Set = true;
+    }
+    if (!s._invStepPerInv) {
+      const hhOn = s.growContributions !== false;
+      const hhPct = (typeof s.sipStepPct === 'number') ? s.sipStepPct : (Number(s.salaryGrowthRate) || 0.10);
+      const hhMon = (typeof s.sipStepMonth === 'number') ? s.sipStepMonth : (typeof s.expenseBumpMonth === 'number' ? s.expenseBumpMonth : 4);
+      (s.investments || []).forEach(inv => {
+        if (!inv || inv.id === 'savings') return;
+        if (inv.stepMode === 'fixed') inv.stepPct = 0;
+        else if (inv.stepMode === 'custom') inv.stepPct = Math.max(0, Number(inv.stepPct) || 0);
+        else inv.stepPct = hhOn ? hhPct : 0;
+        inv.stepMonth = hhMon; delete inv.stepMode;
+      });
+      s._invStepPerInv = true;
     }
     if (!s._invTaxMigrated) {
       (s.investments || []).forEach(inv => { if (inv && !inv.taxType) inv.taxType = _guessInvTaxType(inv); });
@@ -3320,10 +3329,7 @@ function saveStep(step) {
       break;
     case 4: state.emis = readEMIs(); break;
     case 5: {
-      { const on = document.getElementById('invSipOn'), sp = document.getElementById('invSipPct'), sm = document.getElementById('invSipMonth');
-        if (on) state.growContributions = !!on.checked;
-        if (sp && sp.value !== '' && isFinite(Number(sp.value))) state.sipStepPct = Math.max(0, Number(sp.value)) / 100;
-        if (sm && sm.value) state.sipStepMonth = Number(sm.value) || 4; }
+
       // Step 5: a changed investment value in Edit balances is RECORDED as a "Value update" in
       // that investment's history (no money moved, so no Journal entry). Not in first-time setup.
       const before = {};
@@ -4451,8 +4457,7 @@ function addInvestmentRow(data={}) {
     const tt = data.taxType || _guessInvTaxType(data);
     tl.innerHTML = `<label style="flex:1 1 220px;">Taxed as<br><select data-field="taxType" style="width:100%;padding:4px 6px;">${INV_TAX_TYPES.map(([v, l]) => `<option value="${v}" ${v === tt ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`
       + `<label style="flex:0 1 180px;">Amount invested so far <span class="opt">optional</span><br><input type="number" data-field="investedSoFar" min="0" step="any" value="${Number(data.investedSoFar) > 0 ? data.investedSoFar : ''}" placeholder="for tax on gains" style="width:100%;padding:4px 6px;" /></label>`
-      + `<label style="flex:0 1 220px;">Yearly SIP step-up<br><span style="display:flex;gap:4px;"><select data-field="stepMode" style="flex:1;padding:4px 6px;"><option value="" ${!data.stepMode ? 'selected' : ''}>Standard (household step-up)</option><option value="fixed" ${data.stepMode === 'fixed' ? 'selected' : ''}>Fixed: stays as entered</option><option value="custom" ${data.stepMode === 'custom' ? 'selected' : ''}>Custom %</option></select><input type="number" data-field="stepPct" min="0" max="50" step="0.5" value="${data.stepMode === 'custom' ? +((Number(data.stepPct) || 0) * 100).toFixed(2) : ''}" placeholder="%" style="width:58px;padding:4px 6px;${data.stepMode === 'custom' ? '' : 'display:none;'}" /></span></label>`;
-    { const sm = tl.querySelector('[data-field="stepMode"]'), sp = tl.querySelector('[data-field="stepPct"]'); sm.addEventListener('change', () => { sp.style.display = sm.value === 'custom' ? '' : 'none'; }); }
+      + `<label style="flex:0 1 260px;">SIP step-up <span class="opt">this investment only</span><br><span style="display:flex;gap:4px;align-items:center;"><input type="number" data-field="stepPct" min="0" max="50" step="0.5" value="${Number(data.stepPct) > 0 ? +(Number(data.stepPct) * 100).toFixed(2) : ''}" placeholder="0" style="width:60px;padding:4px 6px;" />% each <select data-field="stepMonth" style="padding:4px 6px;">${['January','February','March','April','May','June','July','August','September','October','November','December'].map((nm, i) => `<option value="${i + 1}" ${(i + 1) === ((typeof data.stepMonth === 'number') ? data.stepMonth : (state.expenseBumpMonth ?? 4)) ? 'selected' : ''}>${nm}</option>`).join('')}</select></span><span style="font-size:10.5px;color:var(--ink-muted);">0 or blank = the SIP stays as entered; applies from the month after</span></label>`;
     row.appendChild(tl); }
   { const vn = _investmentValueNow(data); if (vn != null) { const d = document.createElement('div'); d.className = 'inv-valnow'; d.style.cssText = 'grid-column:1 / -1;font-size:11.5px;color:var(--ink-muted);margin-top:-4px;'; d.textContent = 'Value now: ' + fmtMoney(vn); row.appendChild(d); } }
   setTimeout(() => { if (typeof _refreshInstrumentRowClosed === 'function') _refreshInstrumentRowClosed(row, 'investment'); }, 0);
@@ -4878,9 +4883,8 @@ function readInvestments() {
       const _isf = Number((row.querySelector('[data-field="investedSoFar"]') || {}).value) || 0;
       const _inv = { id, name, balance, monthlyContribution, rate, liquid, compoundsMonthly, color: tmpl.color, events, taxType };
       if (_isf > 0) _inv.investedSoFar = _isf;
-      { const sm = (row.querySelector('[data-field="stepMode"]') || {}).value || '';
-        if (sm === 'fixed') _inv.stepMode = 'fixed';
-        else if (sm === 'custom') { _inv.stepMode = 'custom'; _inv.stepPct = Math.max(0, Number((row.querySelector('[data-field="stepPct"]') || {}).value) || 0) / 100; } }
+      { const sp = Number((row.querySelector('[data-field="stepPct"]') || {}).value) || 0, sm = Number((row.querySelector('[data-field="stepMonth"]') || {}).value) || 0;
+        _inv.stepPct = Math.max(0, sp) / 100; if (sm >= 1 && sm <= 12) _inv.stepMonth = sm; }
       result.push(_inv);
     }
   });
@@ -5144,7 +5148,7 @@ function renderRatesPanel(c, opts) {
     c.appendChild(row);
   };
   { const moved = document.createElement('div'); moved.className = 'rate-row';
-    moved.innerHTML = '<div><div class="rate-name">Rates now sit with what they affect</div><div class="rate-note">In Edit balances: salary growth in Income · inflation in Budget · SIP step-up and investment returns in Investments (each investment can be standard, fixed or its own %) · savings interest in Accounts · retirement ages in the first step.</div></div>';
+    moved.innerHTML = '<div><div class="rate-name">Rates now sit with what they affect</div><div class="rate-note">In Edit balances: salary growth in Income · inflation in Budget · each investment’s return and SIP step-up in Investments · savings interest in Accounts · retirement ages in the first step.</div></div>';
     c.appendChild(moved); }
   const _legacyRates = !!(opts && opts.legacyFull);
   // Section: Growth Assumptions (moved to Edit balances; kept only for opts.legacyFull)
@@ -5404,12 +5408,9 @@ function initWizard() {
   // v2026.12.03.31: settings moved from Rates & Assumptions to where they belong
   { const monOpts = sel => { if (sel && !sel.options.length) sel.innerHTML = ['January','February','March','April','May','June','July','August','September','October','November','December'].map((nm, i) => `<option value="${i + 1}">${nm}</option>`).join(''); };
     const $id = id => document.getElementById(id);
-    monOpts($id('budInflMonth')); monOpts($id('invSipMonth'));
+    monOpts($id('budInflMonth'));
     if ($id('budInflPct')) $id('budInflPct').value = ((state.expenseGrowthRate ?? 0.06) * 100).toFixed(2);
     if ($id('budInflMonth')) $id('budInflMonth').value = String(state.expenseBumpMonth ?? 4);
-    if ($id('invSipOn')) $id('invSipOn').checked = state.growContributions !== false;
-    if ($id('invSipPct')) $id('invSipPct').value = (((typeof state.sipStepPct === 'number') ? state.sipStepPct : (Number(state.salaryGrowthRate) || 0.10)) * 100).toFixed(1);
-    if ($id('invSipMonth')) $id('invSipMonth').value = String((typeof state.sipStepMonth === 'number') ? state.sipStepMonth : (state.expenseBumpMonth ?? 4));
     if ($id('acctCashRate')) $id('acctCashRate').value = ((Number(state.cashRate) || 0.04) * 100).toFixed(2);
     if ($id('p1RetAgeE')) $id('p1RetAgeE').value = state.p1RetireAge ?? 60;
     if ($id('p2RetAgeE')) $id('p2RetAgeE').value = state.p2RetireAge ?? 60;
@@ -6349,10 +6350,13 @@ function runProjection(overrides={}) {
   });
   // Each investment's yearly step-up (v2026.12.03.31): standard = the household SIP step-up (when
   // on); fixed = stays as entered; custom = its own % a year, in the same step-up month.
+  // v2026.12.03.32: each investment steps up by ITS OWN % in ITS OWN month (stepPct, stepMonth);
+  // 0 or blank = stays as entered. There is no household-wide step-up any more.
   const invGrowFn = inv => {
-    if (inv.stepMode === 'fixed') return null;
-    if (inv.stepMode === 'custom') { const pct = Math.max(0, Number(inv.stepPct) || 0); return iso => { const [y, m] = iso.split('-').map(Number); return Math.pow(1 + pct, hikesForMonth({ y, m }, _sipStepMonth)); }; }
-    return growContrib ? contribGrowthAt : null;
+    const pct = Math.max(0, Number(inv.stepPct) || 0);
+    if (!(pct > 0)) return null;
+    const mon = (typeof inv.stepMonth === 'number') ? inv.stepMonth : _sipStepMonth;
+    return iso => { const [y, m] = iso.split('-').map(Number); return Math.pow(1 + pct, hikesForMonth({ y, m }, mon)); };
   };
   const invGrowMul = {};
   investments.forEach(inv => {
