@@ -2416,7 +2416,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.36';
+const APP_VERSION = '2026.12.03.37';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -3772,6 +3772,9 @@ window._getNumpadPref = () => {
     else if (action === 'done') hide(false);
   });
   closeBtn.addEventListener('click', () => hide(true)); // ✕ closes without resolving (kept text)
+  // v2026.12.03.37: lets a Save button finish typing first (work out a sum, write the field,
+  // fire its change event, close the keyboard) before it reads the form.
+  window._numpadCommit = () => { if (overlay.classList.contains('show')) hide(false); };
 
   // Tap outside numpad while it's open → close
   document.addEventListener('click', (e) => {
@@ -14314,6 +14317,7 @@ function initDecisionsUI() {
   const save = document.getElementById('dcEditSave');
   if (save) save.addEventListener('click', () => {
     if (!_dcDraft) return;
+    if (typeof window._numpadCommit === 'function') window._numpadCommit();   // finish any typing in the in-app keyboard
     // v2026.12.03.36: read every field straight from the form, so an edit is never lost when a
     // field's own change event has not fired yet (e.g. Save tapped with the in-app keyboard open).
     { const F = document.getElementById('dcEditFields');
