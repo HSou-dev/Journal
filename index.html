@@ -2416,7 +2416,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.37';
+const APP_VERSION = '2026.12.03.38';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -12363,16 +12363,16 @@ const DC_LIMITS = {
 
 const DECISION_APPETITES = {
   comfortable: {
-    name:'Comfortable', salaryCap:0.15, surplusCap:0.50, minBuffer:15000, floorMonths:6,
-    debtCap:0.30, assetCap:0.30, rules:'EMI within half your spare cash · loans within 30% of what you own · 6 months of cover intact'
+    name:'Comfortable', salaryCap:0.15, surplusCap:0.60, minBuffer:15000, floorMonths:6,
+    debtCap:0.30, assetCap:0.30, rules:'EMI within 60% of free cash after investing · loans within 30% of what you own · 6 months of cover intact'
   },
   balanced: {
-    name:'Balanced', salaryCap:0.20, surplusCap:0.62, minBuffer:10000, floorMonths:4.5,
-    debtCap:0.40, assetCap:0.50, rules:'EMI within 62% of spare cash · loans within 50% of what you own · 4.5 months of cover intact'
+    name:'Balanced', salaryCap:0.20, surplusCap:0.75, minBuffer:10000, floorMonths:4.5,
+    debtCap:0.40, assetCap:0.50, rules:'EMI within 75% of free cash after investing · loans within 50% of what you own · 4.5 months of cover intact'
   },
   aggressive: {
-    name:'Aggressive', salaryCap:0.26, surplusCap:0.78, minBuffer:5000, floorMonths:3,
-    debtCap:0.50, assetCap:0.70, rules:'EMI within 78% of spare cash · loans within 70% of what you own · 3 months of cover intact'
+    name:'Aggressive', salaryCap:0.26, surplusCap:0.90, minBuffer:5000, floorMonths:3,
+    debtCap:0.50, assetCap:0.70, rules:'EMI within 90% of free cash after investing · loans within 70% of what you own · 3 months of cover intact'
   }
 };
 
@@ -13008,7 +13008,7 @@ const DC_LABEL = {
   leverage:'Debt vs assets',
   debt:'All EMIs vs income',
   emiVsIncome:'EMI vs income',
-  emiVsSurplus:'EMI vs spare cash',
+  emiVsSurplus:'EMI vs free cash after investing',
   buffer:'Money left over',
   liquidity:'Emergency cover'
 };
@@ -13275,7 +13275,10 @@ function _evaluateDecisionAtRaw(dec, appetiteKey, monthIso) {
     // committed costs and other EMIs; one-offs left out; SIPs NOT subtracted (investing is a
     // choice you can adjust). SIPs are protected by the buffer test below instead: money left
     // over after this EMI AND every planned SIP must stay above the minimum.
-    const preEmi  = surplus + emi + _dcContribAt(withD, i);
+    // v2026.12.03.38: free cash after investing, before this EMI = regular income - living costs -
+    // other EMIs - EVERY planned SIP (one-offs left out). Your SIPs count as commitments you keep,
+    // so raising a SIP lowers the EMI you can carry. (Before: SIPs were left out of this figure.)
+    const preEmi  = surplus + emi;
     const outflow = Math.max(0, (withD.totalExpense[i] || 0) - lump);
     const floor   = A.floorMonths * outflow;
     const cash    = liquid[i] || 0;
@@ -14026,8 +14029,8 @@ function _dcTestBlock(k, w, A, at) {
          + line('This EMI', '− ' + _dcM(at.emi))
          + line(pass?'Room to spare':'Over by', _dcM(Math.abs(w.slack)), {rule:true,bold:true,col:pass?'var(--accent-bright)':'var(--red)'});
   } else if (k === 'emiVsSurplus') {
-    rule = `Your EMI should take no more than ${Math.round(A.surplusCap*100)}% of that month's spare cash: regular income minus household spending, committed costs and other EMIs (before SIPs, and leaving out one-offs). Your SIPs are protected by the money-left-over test instead.`;
-    body = line('Spare each month before this EMI', _dcM(w.preEmi), {bold:true})
+    rule = `After your living costs, other EMIs and every SIP you've planned, what's left is your free cash. This EMI should take no more than ${Math.round(A.surplusCap*100)}% of it, so the rest stays as breathing room that goes into savings each month.`;
+    body = line('Free cash after investing, before this EMI', _dcM(w.preEmi), {bold:true})
          + line('Ceiling for this test only (' + Math.round(A.surplusCap*100) + '%)', _dcM(A.surplusCap * w.preEmi))
          + line('This EMI', '− ' + _dcM(at.emi))
          + line(pass?'Room to spare':'Over by', _dcM(Math.abs(w.slack)), {rule:true,bold:true,col:pass?'var(--accent-bright)':'var(--red)'})
