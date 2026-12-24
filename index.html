@@ -2416,7 +2416,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.40';
+const APP_VERSION = '2026.12.03.41';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -6486,6 +6486,7 @@ function runProjection(overrides={}) {
   //      increment month (per hikesForMonth/expBumpMonth logic). No mid-year adjustments.
   const bal = {}, contribSeries = {}, contribPerMonth = {};
   const goalFromPool = new Array(months.length).fill(0);   // how much of each month's goals the investments paid
+  const lumpContrib = new Array(months.length).fill(0);    // one-off money into (+) or out of (-) investments: lump sums, withdrawals, goal payouts (v2026.12.03.41)
   investments.forEach(inv => { const k = inv.id + '_' + inv.name; bal[k] = []; contribSeries[k] = []; contribPerMonth[k] = []; });
   const invPrev = {};
   investments.forEach(inv => { invPrev[inv.id + '_' + inv.name] = inv.balance; });
@@ -6554,7 +6555,8 @@ function runProjection(overrides={}) {
       { const lump = (scEffects.invLumps && scEffects.invLumps[k]) ? (scEffects.invLumps[k][i] || 0) : 0;
         if (lump && i >= _anchorIdx && tl.active && !tl.closeHere) {
           const prevB = i > 0 ? ((bal[k] || [])[i - 1] || 0) : (Number(inv.balance) || 0);
-          contrib += lump < 0 ? -Math.min(-lump, Math.max(0, prevB + contrib)) : lump;
+          const applied = lump < 0 ? -Math.min(-lump, Math.max(0, prevB + contrib)) : lump;
+          contrib += applied; lumpContrib[i] += applied;
         } }
       contribPerMonth[k].push(contrib);
       monthInvestContrib += contrib;
@@ -6599,7 +6601,7 @@ function runProjection(overrides={}) {
         const take = Math.min(gp, tot);
         if (take > 0) investments.forEach(inv => { const k = inv.id + '_' + inv.name, b0 = Math.max(0, bal[k][i] || 0), part = take * b0 / tot;
           bal[k][i] = b0 - part; invPrev[k] = bal[k][i]; contribPerMonth[k][i] -= part; cumContrib[k] -= part; contribSeries[k][i] = cumContrib[k]; });
-        monthInvestContrib -= take; goalFromPool[i] = take;
+        monthInvestContrib -= take; goalFromPool[i] = take; lumpContrib[i] -= take;
       } }
 
     // Cash flow:
@@ -6695,7 +6697,7 @@ function runProjection(overrides={}) {
   const cumSurplus = []; let cs = 0;
   for (const s of surplus) { cs += s; cumSurplus.push(cs); }
 
-  return { months, labels:months.map(m=>m.label), isos:months.map(m=>m.iso), totalIncome, totalExpense, surplus, cumSurplus, emiMonthly, investments, bal, netWorth, contribSeries, contribPerMonth, accounts, accountBal, cashSeries, liabSeries, cashRate, salaryMul, expGrowthMul, p1Series, p2Series, oneOffIncSeries, expCategorySeries, oneOffExpSeries, cashContribSeries, growContrib, redemptionInflow, invTimeline, goalFromPool, goalPulls: scEffects.goalPulls, scAssetSeries, scLiabSeries, emiDebtSeries, emiDebtByLoan, plannedIncomeOcc, plannedExpenseOcc, scenarioBreakdowns: scEffects.breakdowns, reviseBase: reviseCtx };
+  return { months, labels:months.map(m=>m.label), isos:months.map(m=>m.iso), totalIncome, totalExpense, surplus, cumSurplus, emiMonthly, investments, bal, netWorth, contribSeries, contribPerMonth, accounts, accountBal, cashSeries, liabSeries, cashRate, salaryMul, expGrowthMul, p1Series, p2Series, oneOffIncSeries, expCategorySeries, oneOffExpSeries, cashContribSeries, growContrib, redemptionInflow, invTimeline, goalFromPool, lumpContrib, goalPulls: scEffects.goalPulls, scAssetSeries, scLiabSeries, emiDebtSeries, emiDebtByLoan, plannedIncomeOcc, plannedExpenseOcc, scenarioBreakdowns: scEffects.breakdowns, reviseBase: reviseCtx };
 }
 
 // ---- PATCH: Fix runProjection for correct increment logic, cash balance, and opening balances ----
@@ -13309,9 +13311,12 @@ function currentMonthExpense(p, ym) {
 // lumps added back, minus ALL SIP contributions. Before v2026.11.23.02 the purchase tests left
 // SIPs out, although their own explanation said "after investments".
 function _dcContribAt(proj, i) {
+  // Regular SIPs only (v2026.12.03.41): lump sums, withdrawals and goal payouts are one-offs, left
+  // out of the monthly tests like a down payment; they still move cash, so cover and the
+  // down-payment check see them.
   let c = 0;
   Object.keys(proj.contribPerMonth || {}).forEach(k => { c += (proj.contribPerMonth[k][i] || 0); });
-  return c;
+  return c - ((proj.lumpContrib || [])[i] || 0);
 }
 function _dcLeftOverAt(proj, i, lumps) {
   return (proj.surplus[i] || 0) + ((lumps && lumps[i]) || 0) - _dcContribAt(proj, i);
