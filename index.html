@@ -2416,7 +2416,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.45';
+const APP_VERSION = '2026.12.03.46';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -6032,7 +6032,7 @@ function _goalCalc(q) {
   const yrsTo = Math.max(0, (gM - nowM) / 12);
   const infl = (q.inflation !== undefined && q.inflation !== '' && isFinite(Number(q.inflation))) ? Number(q.inflation) : (Number(state.expenseGrowthRate) || 0.06);
   const cost = Math.max(0, Number(q.target) || 0) * Math.pow(1 + infl, yrsTo);
-  const share = [0.6, 0.8, 1].includes(Number(q.share)) ? Number(q.share) : 1;
+  const share = (q.share !== undefined && q.share !== '' && isFinite(Number(q.share))) ? Math.min(1, Math.max(0, Number(q.share))) : 1;   // any % (v2026.12.03.46)
   const T = cost * share;
   const P = GOAL_PRESETS[q.preset] || GOAL_PRESETS.ppf;
   const pre = P.rate != null ? P.rate : Math.max(0, Number(q.rate) || 0);
@@ -11840,7 +11840,7 @@ function renderScenarioFields(sc) {
         <div class="field"><label>Target in today's money</label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-sc-param="target" min="0" step="any" value="${p.target || 0}" /></div></div>
         <div class="field"><label>When</label><input type="month" data-sc-param="month" value="${p.month || ''}" /></div>
         <div class="field"><label>Its inflation (% a year)</label><input type="number" data-sc-param="inflation" min="0" max="50" step="0.5" value="${((p.inflation !== undefined && p.inflation !== '' ? Number(p.inflation) : (kinds[p.kind || 'other'][1] ?? (state.expenseGrowthRate || 0.06))) * 100).toFixed(1)}" /></div>
-        <div class="field"><label>1 · From a new instrument for this goal</label>${sel('share', [[0.6, '60% (rest from existing investments)'], [0.8, '80%'], [1, '100%']], [0.6, 0.8, 1].includes(Number(p.share)) ? Number(p.share) : 1)}</div>
+        <div class="field"><label>1 · % from a new instrument for this goal <span class="opt">rest from existing investments</span></label><input type="number" data-sc-param="share" min="0" max="100" step="5" value="${Math.round(((p.share !== undefined && p.share !== '' && isFinite(Number(p.share))) ? Math.min(1, Math.max(0, Number(p.share))) : 1) * 100)}" /></div>
         <div class="field"><label>2 · How you'll fund it</label>${sel('fundMode', [['sip', 'Monthly SIP'], ['lump', 'Lump sum'], ['both', 'Both']], mode)}</div>
         <div class="field"><label>3 · Instrument (return and tax)</label>${sel('preset', Object.keys(GOAL_PRESETS).map(k => [k, GOAL_PRESETS[k].name + (GOAL_PRESETS[k].rate != null ? ' · ' + (GOAL_PRESETS[k].rate * 100).toFixed(1) + '%' + (GOAL_PRESETS[k].tax === 'exempt' ? ' tax-free' : ' taxed') : '')]), preset)}</div>
         <div class="field" data-goal-custom style="${preset === 'custom' ? '' : 'display:none;'}"><label>Your rate (% a year)</label><input type="number" data-sc-param="rate" min="0" max="30" step="0.1" value="${p.rate != null ? (Number(p.rate) * 100).toFixed(1) : ''}" /></div>
@@ -12169,7 +12169,7 @@ function _goalBindLive(sc) {
     // live: re-work the amount as fields change, for new and existing goals (v2026.12.03.43)
     const readGoal = () => { const q = Object.assign({}, sc.params);
       fields.querySelectorAll('[data-sc-param]').forEach(el => { const k = el.dataset.scParam, v = el.value;
-        if (['target', 'lumpAmount', 'sipAmount'].includes(k)) q[k] = Number(v) || 0; else if (['inflation', 'rate', 'stepUp'].includes(k)) q[k] = v === '' ? (k === 'inflation' ? undefined : 0) : (Number(v) || 0) / 100; else if (k === 'share') q[k] = Number(v); else q[k] = v; });
+        if (['target', 'lumpAmount', 'sipAmount'].includes(k)) q[k] = Number(v) || 0; else if (['inflation', 'rate', 'stepUp'].includes(k)) q[k] = v === '' ? (k === 'inflation' ? undefined : 0) : (Number(v) || 0) / 100; else if (k === 'share') q[k] = v === '' ? 1 : Math.min(100, Math.max(0, Number(v) || 0)) / 100; else q[k] = v; });
       return q; };
     const refresh = () => { const q = readGoal(); const w = fields.querySelector('[data-goal-result-wrap]'); if (w) w.innerHTML = _goalResultHtml(q);
       fields.querySelectorAll('[data-goal-custom]').forEach(x => x.style.display = q.preset === 'custom' ? '' : 'none');
@@ -12437,7 +12437,7 @@ function readScenarioEditFields(sc) {
     const inputMode = (input.getAttribute('inputmode') || '').toLowerCase();
     const isNumericField = input.type === 'number' || promoted ||
                            inputMode === 'decimal' || inputMode === 'numeric';
-    if (sc.type === 'goal' && key === 'share') { sc.params.share = [0.6, 0.8, 1].includes(Number(input.value)) ? Number(input.value) : 1; return; }   // a number, not text
+    if (sc.type === 'goal' && key === 'share') { const v = Number(input.value); sc.params.share = isFinite(v) && String(input.value).trim() !== '' ? Math.min(100, Math.max(0, v)) / 100 : 1; return; }   // typed as %, stored as a decimal
     // Running costs: blank means "estimate it", not zero (v2026.12.03.40).
     if (key === 'runningMonthly') { if (String(input.value).trim() === '') { delete sc.params.runningMonthly; } else { sc.params.runningMonthly = Math.max(0, Number(input.value) || 0); } return; }
     if (isNumericField) {
@@ -14628,7 +14628,8 @@ function _goalAllocData(d) {
     if (up > 0 && (!inc || up > inc.up)) inc = { sc: s, ch: c, inv, up, base: Number(inv.monthlyContribution) || 0 };
   }));
   const rows = inc ? [['as planned', inc.base + inc.up], ['halved', inc.base + inc.up / 2], ['not made', inc.base]] : [['as planned', null]];
-  const shares = [0.6, 0.8, 1];
+  const mineShare = _goalCalc(goal.params).share;
+  const shares = Array.from(new Set([mineShare, 0.6, 0.8, 1].map(x => Math.round(x * 100) / 100))).sort((a, b) => a - b);   // your % plus 60 / 80 / 100
   const others = _dcBackdrop(gid).filter(s => !inc || s.id !== inc.sc.id);
   const start = (goal.params || {}).startMonth || shiftMonth(_nowYMkey(), 1);
   const cells = rows.map(([lbl, amt]) => shares.map(sh => {
@@ -14651,7 +14652,8 @@ function _goalAllocData(d) {
 function _goalAllocCard(d) {
   let D = null; try { D = _goalAllocData(d); } catch (e) { return ''; }
   if (!D) return '';
-  const head = D.shares.map(sh => { const c0 = D.cells[0][D.shares.indexOf(sh)]; return `<th style="padding:6px;text-align:right;">${Math.round(sh * 100)}% from the pot<div style="font-weight:400;">${c0.lumpMode ? fmtMoney(Math.round(c0.lump), true) + (c0.yearly ? '/yr' : ' once') : fmtMoney(Math.round(c0.sip), true) + '/mo'}</div></th>`; }).join('');
+  const yourSh = Math.round(_goalCalc(D.goal.params).share * 100) / 100;
+  const head = D.shares.map(sh => { const c0 = D.cells[0][D.shares.indexOf(sh)]; return `<th style="padding:6px;text-align:right;${sh === yourSh ? 'color:var(--accent-bright);' : ''}">${Math.round(sh * 100)}% from the pot${sh === yourSh ? ' (yours)' : ''}<div style="font-weight:400;">${c0.lumpMode ? fmtMoney(Math.round(c0.lump), true) + (c0.yearly ? '/yr' : ' once') : fmtMoney(Math.round(c0.sip), true) + '/mo'}</div></th>`; }).join('');
   const body = D.rows.map(([lbl, amt], r) => `<tr style="border-top:1px solid var(--line);"><td style="padding:6px;">${D.inc ? escapeHtml(D.inc.inv.name) + ' increase ' + lbl + '<div style="font-size:10.5px;color:var(--ink-muted);">' + fmtMoney(Math.round(amt), true) + '/mo</div>' : 'Your plan'}</td>${D.cells[r].map(c => `<td style="padding:6px;text-align:right;line-height:1.45;">${c.lumpMode ? `<span style="color:${(c.coverM || 0) < 1 ? 'var(--red)' : 'var(--ink)'};">${c.coverM != null ? c.coverM.toFixed(1) : '—'} months of cash after paying</span>` : `<span style="color:${c.low < 0 ? 'var(--red)' : 'var(--ink)'};">${c.low < 0 ? '−' : ''}${fmtMoney(Math.abs(Math.round(c.low)), true)} left</span>`}<div style="font-size:10.5px;color:${c.short > 0.5 ? 'var(--red)' : 'var(--accent-bright)'};">${c.short > 0.5 ? 'goal short ' + fmtMoney(Math.round(c.short), true) : 'goal met ✓'}</div><div style="font-size:10.5px;color:var(--ink-muted);">independent at ${c.fiAge != null ? c.fiAge : '—'}</div></td>`).join('')}</tr>`).join('');
   return `<div class="card" data-goal-alloc style="margin-bottom:16px;">
     <div class="card-head">Allocate between this goal and ${D.inc ? 'your ' + escapeHtml(D.inc.inv.name) + ' increase' : 'your plan'}</div>
