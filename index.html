@@ -2416,7 +2416,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.39';
+const APP_VERSION = '2026.12.03.40';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -3834,6 +3834,8 @@ function computeScenarioEffects(scenarios, monthsMeta, n, salaryGrowth, expenseG
   const incomeMul = new Array(n).fill(1);
   const expenseMul = new Array(n).fill(1);
   const contribMul = new Array(n).fill(1);
+  const invLumps = {};   // investment key -> month -> lump in (+) or out (-), from 'Invest or withdraw' scenarios
+  const goalPulls = new Array(n).fill(0);   // month -> goal cost to take from the investment pool
   // Per-investment contribution replacement from 'revise' scenarios, keyed like contribPerMonth
   // (id_name). null = no revision for that month; the engine then uses the scheduled amount.
   const contribOverride = {};
@@ -3851,7 +3853,42 @@ function computeScenarioEffects(scenarios, monthsMeta, n, salaryGrowth, expenseG
     const p = sc.params || {};
     const scRows = [];
 
-    if (sc.type === 'monthlycost') {
+    if (sc.type === 'goal') {
+      // A goal (v2026.12.03.40): its cost in today's money, grown by its own inflation to the goal
+      // month, is paid that month OUT OF YOUR INVESTMENTS (the main loop takes it from every
+      // investment in proportion to its size; cash covers only what the pool cannot).
+      const q = sc.params || {}, gi = q.month ? findIdx(q.month) : -1, amt = Math.max(0, Number(q.target) || 0);
+      if (gi >= 0 && amt > 0) {
+        const [ny, nm] = _nowYMkey().split('-').map(Number), [gy, gm] = q.month.split('-').map(Number);
+        const yrsTo = Math.max(0, ((gy * 12 + gm) - (ny * 12 + nm)) / 12);
+        const infl = (q.inflation !== undefined && q.inflation !== '' && isFinite(Number(q.inflation))) ? Number(q.inflation) : (Number(expenseGrowth) || 0.06);
+        const cost = amt * Math.pow(1 + infl, yrsTo);
+        const row = new Array(n).fill(0); row[gi] = cost; expenseDelta[gi] += cost; goalPulls[gi] += cost;
+        scRows.push({ label: (q.label || sc.name || 'Goal') + ' (paid from investments)', kind: 'expense', values: row, lump: true, goal: true });
+      }
+    } else if (sc.type === 'invmove') {
+      // Invest a lump sum, or withdraw (v2026.12.03.40): a one-month change to the investment's
+      // contribution (+ invest: cash down, investment up; - withdraw: investment down, cash up),
+      // optionally every year until an end month. A withdrawal from equity or gold carries an
+      // estimated tax (13% of the gains part, from today's gain share), as a one-off cost.
+      const q = sc.params || {};
+      const inv = (state.investments || []).find(v => v && v.id === q.instrumentId);
+      const amt = Math.max(0, Number(q.amount) || 0), sgn = q.action === 'redeem' ? -1 : 1;
+      const i0 = q.month ? findIdx(q.month) : -1, iEnd = q.endMonth ? findIdx(q.endMonth) : -1;
+      if (inv && amt > 0 && i0 >= 0) {
+        const key = inv.id + '_' + inv.name; invLumps[key] = invLumps[key] || new Array(n).fill(0);
+        const row = new Array(n).fill(0), taxRow = new Array(n).fill(0);
+        const t = _invTaxType(inv), share = (Number(inv.investedSoFar) > 0 && Number(inv.balance) > 0) ? Math.max(0, 1 - Number(inv.investedSoFar) / Number(inv.balance)) : 0;
+        for (let i = i0; i < n; i += 12) {
+          if (iEnd >= 0 && i > iEnd) break;
+          invLumps[key][i] += sgn * amt; row[i] = sgn * amt;
+          if (sgn < 0 && (t === 'equity' || t === 'gold') && share > 0) { const tx = amt * share * TAX_LTCG_EFF; taxRow[i] = tx; expenseDelta[i] += tx; }
+          if (q.repeatYearly !== 'yes') break;
+        }
+        scRows.push({ label: (sgn > 0 ? 'Lump sum into ' : 'Withdrawal from ') + inv.name, kind: 'contribution', values: row });
+        if (taxRow.some(v => v > 0)) scRows.push({ label: 'Estimated tax on the withdrawal', kind: 'expense', values: taxRow, lump: true });
+      }
+    } else if (sc.type === 'monthlycost') {
       // A new monthly cost from a month (rent, school fees, help...), either replacing a budget
       // line (handled as a revision, see collectRevisionGroups) or added as a new cost that rises
       // with your yearly expense increase; plus one-time costs at the start, and a refundable
@@ -3911,6 +3948,17 @@ function computeScenarioEffects(scenarios, monthsMeta, n, salaryGrowth, expenseG
           }
           scRows.push({ label: 'EMI', kind: 'expense', values: emiRow });
         }
+
+        // ---- Running costs (v2026.12.03.40): a plan line from the purchase month, rising with
+        // inflation each calendar year; a car for 8 years (its assumed life), a house onwards.
+        { const runM = _purchaseRunningMonthly(p);
+          if (runM > 0.5) {
+            const [ry] = (p.month || '').split('-').map(Number), g = Number(expenseGrowth) || 0;
+            const lastIdx = p.purchaseKind === 'car' ? Math.min(n - 1, idx + 8 * 12 - 1) : n - 1;
+            const runRow = new Array(n).fill(0);
+            for (let i = idx; i <= lastIdx; i++) { const [cy] = isos[i].split('-').map(Number); runRow[i] = runM * Math.pow(1 + g, Math.max(0, cy - ry)); expenseDelta[i] += runRow[i]; }
+            scRows.push({ label: 'Running costs', kind: 'expense', values: runRow, recurring: true });
+          } }
 
         // ---- What you now OWN, and what you still OWE (v2026.05.09.01) ----
         // Previously a purchase was only ever an outflow: a Rs 1cr plot bought with a 20-year
@@ -4155,7 +4203,7 @@ function computeScenarioEffects(scenarios, monthsMeta, n, salaryGrowth, expenseG
   // the same way they apply to the base, or a revision would leak through a retirement cut.
   applyRevisions(scenarios, monthsMeta, n, reviseCtx, expenseMul, contribMul, expenseDelta, contribOverride, breakdowns, incomeMul, incomeDelta);
 
-  return { incomeDelta, expenseDelta, assetDelta, liabDelta, incomeMul, expenseMul, contribMul, contribOverride, breakdowns };
+  return { goalPulls, invLumps, incomeDelta, expenseDelta, assetDelta, liabDelta, incomeMul, expenseMul, contribMul, contribOverride, breakdowns };
 }
 
 // Flatten every 'revise' scenario's changes into one list, grouped per target and ordered so the
@@ -5944,6 +5992,20 @@ function _retAgeNote() {
   return `Ages come from your dates of birth (Edit balances, first step). ${one(1, n1)}${state.mode === 'partner' ? ' · ' + one(2, n2) : ''}.${missing ? ' <strong>Add your date of birth there</strong> for exact ages and retirement months.' : ''}`;
 }
 
+// Running costs of a purchase, a month, in today's money (v2026.12.03.40): a car's insurance
+// (2% of price a year on average), upkeep by fuel type and running cost for your usage; a
+// house's maintenance, property tax and insurance (0.75% of price a year); none for land or
+// other. A figure set on the scenario (runningMonthly) wins.
+function _purchaseRunningMonthly(p) {
+  if (p && p.runningMonthly !== undefined && p.runningMonthly !== null && p.runningMonthly !== '' && isFinite(Number(p.runningMonthly))) return Math.max(0, Number(p.runningMonthly));
+  const cost = Math.max(0, Number(p && p.cost) || 0), k = (p && p.purchaseKind) || 'other';
+  if (k === 'car' && typeof DC_FUEL !== 'undefined') { const F = DC_FUEL[p.fuel || 'ev'] || DC_FUEL.ev; const U = _dcCarUsage(p); return cost * DC_CAR_INS_AVG / 12 + F.upkeep / 12 + F.perKm * U.total; }
+  if (k === 'house') return cost * 0.0075 / 12;
+  return 0;
+}
+// Fixed or floating rate: set on the purchase, else house and land floating, car and other fixed.
+function _purchaseRateType(p) { return (p && (p.rateType === 'fixed' || p.rateType === 'floating')) ? p.rateType : ((p && (p.purchaseKind === 'house' || p.purchaseKind === 'land')) ? 'floating' : 'fixed'); }
+
 function _defaultRetire() {
   if (!state.retEnabled) return null;
   const now = _nowYMkey();
@@ -6423,6 +6485,7 @@ function runProjection(overrides={}) {
   //   3. Contribution step-up (via growContributions) is applied ONCE per year in the
   //      increment month (per hikesForMonth/expBumpMonth logic). No mid-year adjustments.
   const bal = {}, contribSeries = {}, contribPerMonth = {};
+  const goalFromPool = new Array(months.length).fill(0);   // how much of each month's goals the investments paid
   investments.forEach(inv => { const k = inv.id + '_' + inv.name; bal[k] = []; contribSeries[k] = []; contribPerMonth[k] = []; });
   const invPrev = {};
   investments.forEach(inv => { invPrev[inv.id + '_' + inv.name] = inv.balance; });
@@ -6488,6 +6551,11 @@ function runProjection(overrides={}) {
       if (_retire && _retire.contribStopISO && months[i].iso >= _retire.contribStopISO) {
         contrib = 0;
       }
+      { const lump = (scEffects.invLumps && scEffects.invLumps[k]) ? (scEffects.invLumps[k][i] || 0) : 0;
+        if (lump && i >= _anchorIdx && tl.active && !tl.closeHere) {
+          const prevB = i > 0 ? ((bal[k] || [])[i - 1] || 0) : (Number(inv.balance) || 0);
+          contrib += lump < 0 ? -Math.min(-lump, Math.max(0, prevB + contrib)) : lump;
+        } }
       contribPerMonth[k].push(contrib);
       monthInvestContrib += contrib;
       let newBal;
@@ -6522,6 +6590,17 @@ function runProjection(overrides={}) {
       contribSeries[k].push(cumContrib[k]);
       invPrev[k] = newBal;
     });
+    // Goals due this month are paid from the investment pool, each investment in proportion to its
+    // size (v2026.12.03.40). Taking them out counts as a withdrawal into cash, which then pays the
+    // goal's cost (an expense), so cash only carries what the pool could not.
+    { const gp = (scEffects.goalPulls || [])[i] || 0;
+      if (gp > 0 && i >= _anchorIdx) {
+        let tot = 0; investments.forEach(inv => { tot += Math.max(0, (bal[inv.id + '_' + inv.name] || [])[i] || 0); });
+        const take = Math.min(gp, tot);
+        if (take > 0) investments.forEach(inv => { const k = inv.id + '_' + inv.name, b0 = Math.max(0, bal[k][i] || 0), part = take * b0 / tot;
+          bal[k][i] = b0 - part; invPrev[k] = bal[k][i]; contribPerMonth[k][i] -= part; cumContrib[k] -= part; contribSeries[k][i] = cumContrib[k]; });
+        monthInvestContrib -= take; goalFromPool[i] = take;
+      } }
 
     // Cash flow:
     //   Salary account receives inflows; settles dues + expenses.
@@ -6616,7 +6695,7 @@ function runProjection(overrides={}) {
   const cumSurplus = []; let cs = 0;
   for (const s of surplus) { cs += s; cumSurplus.push(cs); }
 
-  return { months, labels:months.map(m=>m.label), isos:months.map(m=>m.iso), totalIncome, totalExpense, surplus, cumSurplus, emiMonthly, investments, bal, netWorth, contribSeries, contribPerMonth, accounts, accountBal, cashSeries, liabSeries, cashRate, salaryMul, expGrowthMul, p1Series, p2Series, oneOffIncSeries, expCategorySeries, oneOffExpSeries, cashContribSeries, growContrib, redemptionInflow, invTimeline, scAssetSeries, scLiabSeries, emiDebtSeries, emiDebtByLoan, plannedIncomeOcc, plannedExpenseOcc, scenarioBreakdowns: scEffects.breakdowns, reviseBase: reviseCtx };
+  return { months, labels:months.map(m=>m.label), isos:months.map(m=>m.iso), totalIncome, totalExpense, surplus, cumSurplus, emiMonthly, investments, bal, netWorth, contribSeries, contribPerMonth, accounts, accountBal, cashSeries, liabSeries, cashRate, salaryMul, expGrowthMul, p1Series, p2Series, oneOffIncSeries, expCategorySeries, oneOffExpSeries, cashContribSeries, growContrib, redemptionInflow, invTimeline, goalFromPool, goalPulls: scEffects.goalPulls, scAssetSeries, scLiabSeries, emiDebtSeries, emiDebtByLoan, plannedIncomeOcc, plannedExpenseOcc, scenarioBreakdowns: scEffects.breakdowns, reviseBase: reviseCtx };
 }
 
 // ---- PATCH: Fix runProjection for correct increment logic, cash balance, and opening balances ----
@@ -11208,6 +11287,8 @@ const SCENARIO_TEMPLATES = [
   { type:'kid', label:'Have a child', icon:'👶', desc:'Age-based monthly costs (India estimates, editable) + optional upfront cost.', color:'var(--accent)' },
   { type:'retirement', label:'Retire early', icon:'🏖️', desc:'Income stops; expenses optionally reduced.', color:'#b58ac4' },
   { type:'custom', label:'Custom', icon:'✦', desc:'Free-form one-offs and a recurring expense bump.', color:'#e0a868' },
+  { type:'goal', label:'Goal', icon:'🎯', desc:'A target in today\u2019s money for a date (a child\u2019s education, a wedding); paid from your investments when due.', color:'#b58fd6' },
+  { type:'invmove', label:'Invest or withdraw', icon:'⇄', desc:'Put a lump sum into an investment (e.g. a bonus), or withdraw from one into cash; once or every year.', color:'#6fa8a0' },
   { type:'monthlycost', label:'Monthly cost', icon:'🏘️', desc:'A new rent, school fee or other monthly cost from a month (replacing a budget line or added), with one-time costs and a refundable deposit.', color:'#c98f6b' },
   { type:'revise', label:'Change my plan', icon:'✎', desc:'From a chosen month, change a salary, rent or any expense, an EMI, or an investment contribution.', color:'#5eb3a8' }
 ];
@@ -11228,6 +11309,8 @@ function defaultParamsForType(type) {
   if (type === 'retirement') return { startMonth: (yyyy + 20) + '-' + String(today.getMonth() + 1).padStart(2, '0'), expenseReductionPct: 30 };
   if (type === 'custom')     return { incomeOneOffs: [], expenseOneOffs: [], monthlyExpenseStart: '', monthlyExpenseAmount: 0, monthlyIncomeStart: '', monthlyIncomeAmount: 0 };
   if (type === 'revise')     return { changes: [ _rvBlankChange() ] };
+  if (type === 'goal') return { kind: 'education', label: 'Child education', target: 2500000, month: shiftMonth(currentCalendarMonth(), 18 * 12), inflation: 0.10 };
+  if (type === 'invmove') { const inv = (state.investments || []).find(v => v && v.id !== 'savings'); return { action: 'invest', instrumentId: inv ? inv.id : '', amount: 0, month: shiftMonth(currentCalendarMonth(), 3), repeatYearly: 'no', endMonth: '' }; }
   if (type === 'monthlycost') return { label: 'New rent', month: shiftMonth(currentCalendarMonth(), 1), amount: 0, replaceKey: (getExpenseCats().find(c => c.key === 'exRent') ? 'exRent' : ''), upfront: 0, deposit: 0, depositBack: '' };
   return {};
 }
@@ -11258,6 +11341,15 @@ function scenarioSummary(sc) {
     return `${p.startMonth} · ${fmtMoney(p.monthlyCost||0,true)}/mo${p.lumpSum?' · '+fmtMoney(p.lumpSum,true)+' upfront':''}`;
   }
   if (sc.type === 'retirement') return `${p.startMonth} · expenses −${p.expenseReductionPct||0}%`;
+  if (sc.type === 'goal') {
+    const [ny, nm] = currentCalendarMonth().split('-').map(Number), [gy, gm] = (p.month || currentCalendarMonth()).split('-').map(Number);
+    const yrs = Math.max(0, ((gy * 12 + gm) - (ny * 12 + nm)) / 12), infl = (p.inflation !== undefined && p.inflation !== '') ? Number(p.inflation) : (state.expenseGrowthRate || 0.06);
+    return `${p.month || '?'} · ${fmtMoney(p.target || 0, true)} today → ${fmtMoney((p.target || 0) * Math.pow(1 + infl, yrs), true)} then (${(infl * 100).toFixed(1)}% a year)`;
+  }
+  if (sc.type === 'invmove') {
+    const inv = (state.investments || []).find(v => v && v.id === p.instrumentId);
+    return `${p.month || '?'} · ${p.action === 'redeem' ? 'withdraw' : 'invest'} ${fmtMoney(p.amount || 0, true)} ${p.action === 'redeem' ? 'from' : 'into'} ${inv ? escapeHtml(inv.name) : '?'}${p.repeatYearly === 'yes' ? ' · every year' + (p.endMonth ? ' until ' + p.endMonth : '') : ''}`;
+  }
   if (sc.type === 'monthlycost') {
     const cat = p.replaceKey ? getExpenseCats().find(c => c.key === p.replaceKey) : null;
     return `${p.month || '?'} · ${fmtMoney(p.amount || 0, true)}/mo${cat ? ' (replaces ' + cat.label + ')' : ''}${p.upfront ? ' · ' + fmtMoney(p.upfront, true) + ' one-time' : ''}${p.deposit ? ' · ' + fmtMoney(p.deposit, true) + ' deposit' : ''}`;
@@ -11568,6 +11660,8 @@ function renderScenarioFields(sc) {
       <div class="grid-2" style="gap:10px;margin-top:4px;">
         <div class="field"><label>Loan tenure (years)</label><input type="number" data-sc-param="loanYears" min="0" step="1" value="${p.loanYears||0}" data-emi-input /></div>
         <div class="field"><label>Loan rate (% p.a.)</label><input type="number" data-sc-param="loanRate" min="0" max="50" step="0.05" value="${((p.loanRate||0)*100).toFixed(2)}" data-emi-input data-emi-rate data-plain-number="1" /></div>
+        <div class="field"><label>Interest rate</label><select data-sc-param="rateType"><option value="fixed" ${_purchaseRateType(p) === 'fixed' ? 'selected' : ''}>Fixed</option><option value="floating" ${_purchaseRateType(p) === 'floating' ? 'selected' : ''}>Floating</option></select></div>
+        <div class="field"><label>Running costs a month <span class="opt">blank = estimated</span></label><input type="number" data-sc-param="runningMonthly" min="0" step="500" value="${p.runningMonthly !== undefined && p.runningMonthly !== '' && p.runningMonthly !== null ? p.runningMonthly : ''}" placeholder="≈ ${Math.round(_purchaseRunningMonthly(Object.assign({}, p, { runningMonthly: undefined })))}" /></div>
       </div>
       ${(function(){
         const assetDefault = { house:true, land:true, car:false, other:false }[kindSel] || false;
@@ -11626,6 +11720,33 @@ function renderScenarioFields(sc) {
       <div id="scKidPreview" style="margin-top:12px;padding:12px 14px;background:var(--accent-soft);border:1px solid var(--line);border-radius:10px;font-size:12.5px;"></div>
       <input type="hidden" data-sc-param="monthlyCost" value="0" />
       <div style="margin-top:10px;font-size:11.5px;color:var(--ink-muted);font-style:italic;font-family:'Fraunces',serif;">Costs apply by the child's age and grow yearly at your expense rate. Defaults are urban middle/upper-middle-class ballparks (private schooling) — adjust to your situation. After the last band's age, the cost stops.</div>`;
+  }
+  if (sc.type === 'goal') {
+    const kinds = { education: ['Education', 0.10], wedding: ['Wedding', 0.07], travel: ['Travel', 0.06], other: ['Other', null] };
+    return nameField + `
+      <div class="grid-2" style="gap:10px;">
+        <div class="field"><label>Goal</label><input type="text" data-sc-param="label" value="${escapeHtml(p.label || '')}" placeholder="e.g. Child education" /></div>
+        <div class="field"><label>Type</label><select data-sc-param="kind">${Object.keys(kinds).map(k => `<option value="${k}" ${k === (p.kind || 'other') ? 'selected' : ''}>${kinds[k][0]}</option>`).join('')}</select></div>
+        <div class="field"><label>Target in today's money</label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-sc-param="target" min="0" step="any" value="${p.target || 0}" /></div></div>
+        <div class="field"><label>When</label><input type="month" data-sc-param="month" value="${p.month || ''}" /></div>
+        <div class="field"><label>Its inflation (% a year)</label><input type="number" data-sc-param="inflation" min="0" max="50" step="0.5" value="${((p.inflation !== undefined && p.inflation !== '' ? Number(p.inflation) : (kinds[p.kind || 'other'][1] ?? (state.expenseGrowthRate || 0.06))) * 100).toFixed(1)}" /></div>
+      </div>
+      <div style="margin-top:10px;font-size:11.5px;color:var(--ink-muted);font-style:italic;font-family:'Fraunces',serif;">Paid from your investments when due (each in proportion to its size), so your planned SIPs and growth count towards it. Education costs typically rise about 10% a year, weddings about 7%.</div>`;
+  }
+  if (sc.type === 'invmove') {
+    const invs = (state.investments || []).filter(v => v && v.id !== 'savings');
+    const inv = invs.find(v => v.id === p.instrumentId), tt = inv ? _invTaxType(inv) : '';
+    const taxNote = p.action === 'redeem' ? (tt === 'equity' || tt === 'gold' ? 'Withdrawing: an estimated 13% tax on the gains part is added as a one-off cost (from today\u2019s gain share; enter “Amount invested so far” on the investment for a real figure).' : 'Withdrawing: this investment is taxed yearly already, so no extra tax is added.') : 'Investing: the money moves from your cash into the investment in that month.';
+    return nameField + `
+      <div class="grid-2" style="gap:10px;">
+        <div class="field"><label>What</label><select data-sc-param="action"><option value="invest" ${p.action !== 'redeem' ? 'selected' : ''}>Invest a lump sum</option><option value="redeem" ${p.action === 'redeem' ? 'selected' : ''}>Withdraw into cash</option></select></div>
+        <div class="field"><label>Investment</label><select data-sc-param="instrumentId">${invs.map(v => `<option value="${escapeHtml(v.id)}" ${v.id === p.instrumentId ? 'selected' : ''}>${escapeHtml(v.name)}</option>`).join('')}</select></div>
+        <div class="field"><label>Amount</label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-sc-param="amount" min="0" step="any" value="${p.amount || 0}" /></div></div>
+        <div class="field"><label>Month</label><input type="month" data-sc-param="month" value="${p.month || ''}" /></div>
+        <div class="field"><label>Every year?</label><select data-sc-param="repeatYearly"><option value="no" ${p.repeatYearly !== 'yes' ? 'selected' : ''}>Just once</option><option value="yes" ${p.repeatYearly === 'yes' ? 'selected' : ''}>Every year, same month</option></select></div>
+        <div class="field"><label>Until <span class="opt">optional</span></label><input type="month" data-sc-param="endMonth" value="${p.endMonth || ''}" /></div>
+      </div>
+      <div style="margin-top:10px;font-size:11.5px;color:var(--ink-muted);font-style:italic;font-family:'Fraunces',serif;">${taxNote} A withdrawal never takes out more than the investment holds then.</div>`;
   }
   if (sc.type === 'monthlycost') {
     const cats = getExpenseCats();
@@ -12166,6 +12287,8 @@ function readScenarioEditFields(sc) {
     const inputMode = (input.getAttribute('inputmode') || '').toLowerCase();
     const isNumericField = input.type === 'number' || promoted ||
                            inputMode === 'decimal' || inputMode === 'numeric';
+    // Running costs: blank means "estimate it", not zero (v2026.12.03.40).
+    if (key === 'runningMonthly') { if (String(input.value).trim() === '') { delete sc.params.runningMonthly; } else { sc.params.runningMonthly = Math.max(0, Number(input.value) || 0); } return; }
     if (isNumericField) {
       let v = Number(input.value) || 0;
       // Rates are entered as percentages and stored as decimals. Clamp to the field's own
@@ -12174,6 +12297,7 @@ function readScenarioEditFields(sc) {
       // (i.e. 800% a year) and redisplay as 800.0, which is how this surfaced.
       const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
       if (key === 'loanRate') { sc.params.loanRate = clamp(v, 0, 50) / 100; return; }
+      if (key === 'inflation') { sc.params.inflation = clamp(v, 0, 50) / 100; return; }   // a goal's own inflation, typed as %
       if (key === 'assetGrowthPct') { sc.params.assetGrowth = clamp(v, -20, 30) / 100; return; }
       sc.params[key] = v;
     } else {
@@ -12363,15 +12487,15 @@ const DC_LIMITS = {
 
 const DECISION_APPETITES = {
   comfortable: {
-    name:'Comfortable', salaryCap:0.15, surplusCap:0.60, minBuffer:15000, floorMonths:6,
+    name:'Comfortable', rateStress:0.025, salaryCap:0.15, surplusCap:0.60, minBuffer:15000, floorMonths:6,
     debtCap:0.30, assetCap:0.30, downCashMonths:3, rules:'EMI within 60% of free cash after investing · loans within 30% of what you own · down payment leaves 3 months of spending in cash · 6 months of cover intact'
   },
   balanced: {
-    name:'Balanced', salaryCap:0.20, surplusCap:0.75, minBuffer:10000, floorMonths:4.5,
+    name:'Balanced', rateStress:0.02, salaryCap:0.20, surplusCap:0.75, minBuffer:10000, floorMonths:4.5,
     debtCap:0.40, assetCap:0.50, downCashMonths:2, rules:'EMI within 75% of free cash after investing · loans within 50% of what you own · down payment leaves 2 months of spending in cash · 4.5 months of cover intact'
   },
   aggressive: {
-    name:'Aggressive', salaryCap:0.26, surplusCap:0.90, minBuffer:5000, floorMonths:3,
+    name:'Aggressive', rateStress:0.015, salaryCap:0.26, surplusCap:0.90, minBuffer:5000, floorMonths:3,
     debtCap:0.50, assetCap:0.70, downCashMonths:1, rules:'EMI within 90% of free cash after investing · loans within 70% of what you own · down payment leaves 1 month of spending in cash · 3 months of cover intact'
   }
 };
@@ -12970,7 +13094,35 @@ function _dcInvestMakeScenario(d, amount) {
 // v2026.12.03.39: plus 'down payment from cash': in the purchase month, the bank balance alone (no
 // investments sold) pays the down payment and that month's one-offs and still keeps 3 / 2 / 1
 // months of normal spending.
-const DC_CONSTRAINTS = ['emiVsSurplus','leverage','downCash','liquidity'];
+const DC_CONSTRAINTS = ['emiVsSurplus','leverage','downCash','liquidity','goals'];
+// Goals and retirement (v2026.12.03.40): with the purchase, every goal you have switched on is paid in
+// full from your investments when due, and financial independence still comes by your retirement
+// age. Runs one full-length projection, only when you have goals.
+function _dcGoalsCheck(dec, p, own, monthIso) {
+  const goals = _dcBackdrop(own).filter(sc => sc && sc.type === 'goal');
+  if (!goals.length) return { pass: true, slack: Infinity, iso: monthIso, none: true };
+  const keep = state.emis;
+  if (own) state.emis = (state.emis || []).filter(e => !(e && e.fromScenario === own));
+  let full;
+  // Only as far as it looks: the last goal or your retirement (independence must come by then).
+  let hz = goals.reduce((m, sc) => ((sc.params || {}).month > m ? sc.params.month : m), monthIso);
+  { const r = _defaultRetire(); const retIso = r ? r.p1StopISO : (Number(state.p1CurrentAge) ? shiftMonth(_nowYMkey(), Math.round(((Number(state.p1RetireAge) || 60) - Number(state.p1CurrentAge)) * 12)) : null); if (retIso && retIso > hz) hz = retIso; }
+  try { full = runProjection({ horizonEnd: shiftMonth(hz, 1), scenarios: _dcBackdrop(own).concat([{ id: '__dc__', type: 'house', enabled: true, name: dec.name || 'Decision', params: p }]), excludeScenarioIds: own ? [own] : [] }); }
+  finally { state.emis = keep; }
+  const items = []; let slack = Infinity, worstIso = monthIso;
+  goals.forEach(sc => {
+    const g = full.isos.indexOf((sc.params || {}).month); if (g < 0) return;
+    const cost = (full.goalPulls || [])[g] || 0, paid = (full.goalFromPool || [])[g] || 0;
+    const left = (full.investments || []).reduce((t, v) => t + Math.max(0, ((full.bal || {})[v.id + '_' + v.name] || [])[g] || 0), 0);
+    const short = Math.max(0, cost - paid), m = short > 0.5 ? -short : left;
+    items.push({ name: (sc.params && sc.params.label) || sc.name, iso: full.isos[g], cost, paid, short, left });
+    if (m < slack) { slack = m; worstIso = full.isos[g]; }
+  });
+  const fiIdx = _fiIndex(full), fiIso = fiIdx >= 0 ? full.isos[fiIdx] : null, fiAge = fiIso ? _ageAtMonth(1, fiIso) : null, retireAge = Number(state.p1RetireAge) || 60;
+  const fiOk = fiAge != null && fiAge <= retireAge;
+  if (!fiOk && slack >= 0) { slack = -1; worstIso = fiIso || monthIso; }
+  return { pass: slack >= 0, slack, iso: worstIso, label: worstIso, goalItems: items, fiAge, fiIso, retireAge, fiOk };
+}
 // Principal still owed on every loan in month i (from each loan's EMI, rate and months left; not
 // the EMIs-with-interest still to pay), and what you own: investments + cash after card dues +
 // property. extraParams gives the params of scenarios not in state (the purchase being tested).
@@ -12996,6 +13148,12 @@ function _dcLoansVsAssets(proj, i, extraParams) {
 }
 // Every EMI running in month i: your loans, purchase-scenario loans (including the one being
 // tested), and custom monthly costs named as an EMI or a loan (e.g. "New House EMI").
+// This purchase's running costs in month i (the plan line on the purchase being tested).
+function _dcRunAt(proj, i) {
+  const b = (proj.scenarioBreakdowns || []).find(x => x.scenarioId === '__dc__');
+  const r = b && (b.rows || []).find(x => x.label === 'Running costs');
+  return r ? (r.values[i] || 0) : 0;
+}
 function _dcAllEmisAt(proj, i) {
   const items = []; let total = 0;
   const add = (name, v) => { if (v > 0.5) { items.push([name, v]); total += v; } };
@@ -13008,6 +13166,7 @@ function _dcAllEmisAt(proj, i) {
   return { total, items };
 }
 const DC_LABEL = {
+  goals:'Goals and retirement',
   downCash:'Down payment from cash',
   leverage:'Debt vs assets',
   debt:'All EMIs vs income',
@@ -13246,7 +13405,7 @@ function _evaluateDecisionAtRaw(dec, appetiteKey, monthIso) {
     withD = runProjection(Object.assign({
       scenarios: _dcBackdrop(own).concat([{ id:'__dc__', type:'house', enabled:true, name:dec.name||'Decision', params:p }]),
       excludeScenarioIds: own ? [own] : []
-    }, _yrs0 > 0 ? { horizonEnd: shiftMonth(monthIso, _yrs0 * 12 + 3) } : {}));
+    }, _yrs0 > 0 ? { horizonEnd: shiftMonth(monthIso, _yrs0 * 12 + 15) } : {}));   // +15: one-offs due up to 12 months after the window are reserved too
   } finally { state.emis = _emisKeep; }
 
   const idx = withD.isos.indexOf(monthIso);
@@ -13265,7 +13424,23 @@ function _evaluateDecisionAtRaw(dec, appetiteKey, monthIso) {
   // month after month, and judged instead by the liquidity test, which asks whether
   // enough cash survives them. Leaving them in judged ordinary months as though a
   // once-off lakh-scale outlay recurred every month.
+  // Floating-rate stress (v2026.12.03.40)
+  const _goalsRes = _dcGoalsCheck(dec, p, own, monthIso);
+  const _dcFloatType = _purchaseRateType(p);
+  const _stress = A.rateStress || 0;
+  const _loan0 = Math.max(0, (Number(p.cost) || 0) - _dcDown(p));
+  const _dcFloatEmi = (_dcFloatType === 'floating' && _loan0 > 0 && yrs > 0) ? computeEMI(_loan0, (Number(p.loanRate) || 0) + _stress, yrs) : _dcEmi(p);
+  const _dcFloatOther = new Array(n).fill(0);
+  _dcBackdrop(own).forEach(sc => { if (!sc || sc.type !== 'house') return; const q = sc.params || {}; if (_purchaseRateType(q) !== 'floating') return;
+    const L0 = Math.max(0, (Number(q.cost) || 0) - _dcDown(q)), y0 = Number(q.loanYears) || 0, r0 = Number(q.loanRate) || 0; if (!(L0 > 0) || !(y0 > 0)) return;
+    const up = computeEMI(L0, r0 + _stress, y0) - computeEMI(L0, r0, y0), s0 = withD.isos.indexOf(q.month); if (s0 < 0) return;
+    for (let k = s0; k < Math.min(n, s0 + y0 * 12); k++) _dcFloatOther[k] += up; });
   const oneOffs = _dcOneOffSeries(withD);
+  // Known one-off payments due in the NEXT 12 months are reserved: emergency cover does not count
+  // money already earmarked (v2026.12.03.40). Expected inflows are not counted in advance.
+  const _reserved12 = new Array(n).fill(0);
+  { const pre = [0]; for (let k = 0; k < n; k++) pre.push(pre[k] + Math.max(0, oneOffs[k] || 0));
+    for (let k = 0; k < n; k++) _reserved12[k] = pre[Math.min(n, k + 13)] - pre[k + 1]; }
   const liquid  = _dcLiquidSeries(withD);
   const liqInv  = _dcLiquidInvSeries(withD);
 
@@ -13282,17 +13457,21 @@ function _evaluateDecisionAtRaw(dec, appetiteKey, monthIso) {
     // v2026.12.03.38: free cash after investing, before this EMI = regular income - living costs -
     // other EMIs - EVERY planned SIP (one-offs left out). Your SIPs count as commitments you keep,
     // so raising a SIP lowers the EMI you can carry. (Before: SIPs were left out of this figure.)
-    const preEmi  = surplus + emi;
+    // v2026.12.03.40: free cash before this EMI AND its running costs; floating-rate loans (this one
+    // and other purchase loans) are tested at the higher rate for this risk level.
+    const runI = _dcRunAt(withD, i), emiS = _dcFloatEmi, otherUp = (_dcFloatOther[i] || 0);
+    const preEmi  = surplus + emi + runI;
     const outflow = Math.max(0, (withD.totalExpense[i] || 0) - lump);
     const floor   = A.floorMonths * outflow;
     const cash    = liquid[i] || 0;
 
     const lev = _dcLoansVsAssets(withD, i, { '__dc__': dec.params });
     const slacks = {
-      emiVsSurplus: (A.surplusCap * preEmi) - emi,
+      emiVsSurplus: (A.surplusCap * (preEmi - otherUp)) - (emiS + runI),
       leverage:     ((A.assetCap || 0.5) * lev.assets) - lev.owed,
       downCash:     i === idx ? (((liquid[i] || 0) - (liqInv[i] || 0)) - (A.downCashMonths || 2) * outflow) : Infinity,
-      liquidity:    cash - floor
+      goals:        i === idx ? _goalsRes.slack : Infinity,
+      liquidity:    (cash - (_reserved12[i] || 0)) - floor
     };
 
     for (let c = 0; c < DC_CONSTRAINTS.length; c++) {
@@ -13315,8 +13494,11 @@ function _evaluateDecisionAtRaw(dec, appetiteKey, monthIso) {
           cashOnly: (liquid[i] || 0) - (liqInv[i] || 0),
           liquidInv: liqInv[i] || 0,
           scenAt: _dcScenAt(withD, i, '__dc__'),
-          owed: lev.owed, assets: lev.assets, loanItems: lev.items, invs: lev.invs, cashAll: lev.cash, prop: lev.prop
+          owed: lev.owed, assets: lev.assets, loanItems: lev.items, invs: lev.invs, cashAll: lev.cash, prop: lev.prop,
+          runI, emiS, otherUp, floating: _dcFloatType === 'floating', stress: A.rateStress || 0,
+          reserved: _reserved12[i] || 0
         };
+        if (k === 'goals') Object.assign(worst[k], { iso: _goalsRes.iso, label: _goalsRes.label || worst[k].label, goalItems: _goalsRes.goalItems || [], fiAge: _goalsRes.fiAge, fiIso: _goalsRes.fiIso, retireAge: _goalsRes.retireAge, fiOk: _goalsRes.fiOk, noGoals: !!_goalsRes.none });
       }
     }
   }
@@ -13681,6 +13863,8 @@ function _dcPaintEditor() {
     <div class="field"><label>Loan tenure (years)</label><input type="number" data-dcp="loanYears" min="0" max="30" step="1" value="${Number(p.loanYears)||0}" /></div>
     <div class="field"><label>Loan rate (% p.a.)</label><input type="number" data-dcp="loanRate" min="0" max="30" step="0.05" value="${(((Number(p.loanRate)||0)*100).toFixed(2))}" /></div>
     <div class="field"><label>Earliest month you'd consider</label><input type="month" data-dcp="month" value="${p.month||''}" /></div>
+    <div class="field"><label>Interest rate</label><select data-dcp="rateType"><option value="fixed" ${_purchaseRateType(p) === 'fixed' ? 'selected' : ''}>Fixed</option><option value="floating" ${_purchaseRateType(p) === 'floating' ? 'selected' : ''}>Floating (tested at a higher rate)</option></select></div>
+    <div class="field"><label>Running costs a month <span class="opt">blank = estimated</span></label><input type="number" data-dcp="runningMonthly" min="0" step="500" value="${p.runningMonthly !== undefined && p.runningMonthly !== '' && p.runningMonthly !== null ? p.runningMonthly : ''}" placeholder="≈ ${Math.round(_purchaseRunningMonthly(Object.assign({}, p, { runningMonthly: undefined })))} (today's money)" /></div>
     ${state.mode === 'partner' ? `<div class="field"><label>Contingency: who might stop earning? <span class="opt">for the sense check</span></label><select data-dcp="contWho"><option value="lower" ${!p.contWho || p.contWho === 'lower' ? 'selected' : ''}>Whoever earns less</option><option value="p1" ${p.contWho === 'p1' ? 'selected' : ''}>${escapeHtml(state.p1Name || 'Me')}</option><option value="p2" ${p.contWho === 'p2' ? 'selected' : ''}>${escapeHtml(state.p2Name || 'Partner')}</option></select></div>` : ''}
     ${kind === 'car' ? `<div class="field"><label>Fuel type</label><select data-dcp="fuel">${Object.keys(DC_FUEL).map(f => `<option value="${f}" ${f === (p.fuel || 'ev') ? 'selected' : ''}>${DC_FUEL[f].label}</option>`).join('')}</select></div>
     <div class="field"><label>Weekday driving <span class="opt">km a day (round trip) × days a week</span></label><div style="display:flex;gap:6px;"><input type="number" data-dcp="useDailyKm" min="0" step="5" value="${p.useDailyKm ?? DC_USAGE_DEFAULTS.useDailyKm}" /><input type="number" data-dcp="useDaysWeek" min="0" max="7" step="1" value="${p.useDaysWeek ?? DC_USAGE_DEFAULTS.useDaysWeek}" /></div></div>
@@ -13710,6 +13894,7 @@ function _dcPaintEditor() {
     const key = el.dataset.dcp;
     let v = (el.tagName === 'SELECT' || el.type === 'month') ? el.value : (parseFloat(el.value) || 0);
     if (key === 'loanRate') v = v / 100;
+    if (key === 'runningMonthly' && String(el.value).trim() === '') { delete _dcDraft.params.runningMonthly; _dcPaintEditor(); return; }   // blank = estimated
     _dcDraft.params[key] = v;
     _dcPaintEditor();
   }));
@@ -14034,14 +14219,19 @@ function _dcTestBlock(k, w, A, at) {
          + line('This EMI', '− ' + _dcM(at.emi))
          + line(pass?'Room to spare':'Over by', _dcM(Math.abs(w.slack)), {rule:true,bold:true,col:pass?'var(--accent-bright)':'var(--red)'});
   } else if (k === 'emiVsSurplus') {
-    rule = `After your living costs, other EMIs and every SIP you've planned, what's left is your free cash. This EMI should take no more than ${Math.round(A.surplusCap*100)}% of it, so the rest stays as breathing room that goes into savings each month.`;
-    body = line('Free cash after investing, before this EMI', _dcM(w.preEmi), {bold:true})
-         + line('Ceiling for this test only (' + Math.round(A.surplusCap*100) + '%)', _dcM(A.surplusCap * w.preEmi))
-         + line('This EMI', '− ' + _dcM(at.emi))
-         + line(pass?'Room to spare':'Over by', _dcM(Math.abs(w.slack)), {rule:true,bold:true,col:pass?'var(--accent-bright)':'var(--red)'})
-         + ((_dcLimNote && !_dcLimNote.none && _dcLimNote.binding && _dcLimNote.binding.test !== 'emiVsSurplus')
-            ? `<div style="font-size:11.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">Every test together limits this EMI to <strong>${_dcM(_dcLimNote.maxEmi)}</strong>, set by ${DC_LABEL[_dcLimNote.binding.test].toLowerCase()} in ${escapeHtml(_dcLimNote.binding.iso)}${_dcLimNote.binding.test === 'buffer' ? ' (which keeps your SIPs funded)' : ''}.</div>`
-            : (_dcLimNote && _dcLimNote.none ? `<div style="font-size:11.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">This ceiling is for this test only; another test fails even with no loan (see "Your limit" above).</div>` : ''));
+    rule = `After your living costs, other EMIs and every SIP you've planned, what's left is your free cash. This EMI plus the purchase's running costs should take no more than ${Math.round(A.surplusCap*100)}% of it, so the rest stays as breathing room that goes into savings each month.${w.floating || w.otherUp ? ` Floating-rate loans are tested ${((w.stress || 0) * 100).toFixed(1)}% higher.` : ''}`;
+    body = line('Free cash after investing, before this purchase', _dcM(w.preEmi), {bold:true})
+         + (w.otherUp > 0.5 ? line('Other floating loans if rates rise', '− ' + _dcM(w.otherUp), {sub:true,tight:true}) : '')
+         + line('Ceiling at ' + Math.round(A.surplusCap*100) + '%', _dcM(A.surplusCap * (w.preEmi - (w.otherUp || 0))))
+         + line('This EMI' + (w.floating ? ' (at +' + ((w.stress || 0) * 100).toFixed(1) + '%)' : ''), '− ' + _dcM(w.emiS != null ? w.emiS : at.emi), {sub:true,tight:true})
+         + line('Running costs', '− ' + _dcM(w.runI || 0), {sub:true,tight:true})
+         + line(pass?'Room to spare':'Over by', _dcM(Math.abs(w.slack)), {rule:true,bold:true,col:pass?'var(--accent-bright)':'var(--red)'});
+  } else if (k === 'goals') {
+    rule = `With this purchase, every goal you have switched on should be paid in full from your investments when it is due, and financial independence should still come by your retirement age (${w.retireAge || state.p1RetireAge || 60}).`;
+    body = (w.goalItems && w.goalItems.length ? w.goalItems.map(g => line(escapeHtml(g.name) + ' <span style="opacity:.7;">(' + escapeHtml(g.iso) + ')</span>', g.short > 0.5 ? '<span style="color:var(--red);">short ' + _dcM(g.short) + '</span>' : _dcM(g.cost) + ' paid ✓', {sub:true,tight:true})).join('')
+             : `<div style="font-size:12px;color:var(--ink-muted);">No goals switched on. Add a Goal scenario (a child\u2019s education, a wedding) and it is checked here.</div>`)
+         + ((w.goalItems && w.goalItems.length) ? ((w.fiAge != null ? line('Financial independence', 'age ' + w.fiAge + (w.fiOk ? ' ✓' : ' (after ' + (w.retireAge || 60) + ')'), {bold:true}) : line('Financial independence', 'not within your plan', {bold:true}))
+         + line(pass ? 'Smallest pool left after a goal' : 'Short by', _dcM(Math.abs(w.slack)), {rule:true,bold:true,col:pass?'var(--accent-bright)':'var(--red)'})) : '');
   } else if (k === 'downCash') {
     const months = A.downCashMonths || 2, cashLeft = (w.cash || 0) - (w.liquidInv || 0);
     rule = `In the month you buy, your bank balance alone (no investments sold) should pay the down payment and that month's one-offs and still keep ${months} month${months === 1 ? '' : 's'} of normal spending.`;
@@ -14088,6 +14278,7 @@ function _dcTestBlock(k, w, A, at) {
          + line('Liquid money you\u2019d have', _dcM(w.cash), {bold:true})
          + line('cash and savings', _dcM(w.cashOnly), {sub:true,tight:true})
          + line('investments marked liquid', _dcM(w.liquidInv), {sub:true,tight:true})
+         + (w.reserved > 0.5 ? line('Reserved for known one-offs in the next 12 months', '− ' + _dcM(w.reserved)) : '')
          + line(pass?'Room to spare':'Short by', _dcM(Math.abs(w.slack)), {rule:true,bold:true,col:pass?'var(--accent-bright)':'var(--red)'})
          + (w.liquidInv === 0 ? `<div style="font-size:11px;color:var(--ink-muted);margin-top:7px;line-height:1.55;">None of your investments are marked liquid, so none of them count here. If any could genuinely be redeemed within a few days, marking it liquid on the Instruments page would change this figure.</div>` : '');
   }
@@ -14107,7 +14298,7 @@ function _dcTestBlock(k, w, A, at) {
 
 // ---- Questions linked to scenarios (v2026.12.01.04) -----------------------------------------
 // A purchase question reads its inputs from its scenario, so there is one copy of them.
-const _DC_PURCHASE_FIELDS = ['month','purchaseKind','cost','downMode','downPct','downAmount','loanYears','loanRate'];
+const _DC_PURCHASE_FIELDS = ['month','purchaseKind','cost','downMode','downPct','downAmount','loanYears','loanRate','rateType','runningMonthly','fuel','useDailyKm','useDaysWeek','useWeekendKm','useTripsYear','useTripKm','kmPerMonth'];
 function _scLinkedQuestion(sc) { return (state.decisions || []).find(d => d.scenarioId === sc.id || (d.params && d.params.linkScenarioId === sc.id)) || null; }
 function _scInvestChange(sc) { return sc && sc.type === 'revise' ? ((sc.params || {}).changes || []).find(c => c && c.target === 'invest') : null; }
 function _scAskable(sc) { return !!sc && (sc.type === 'house' || !!_scInvestChange(sc)); }
@@ -14116,6 +14307,7 @@ function _dcSyncFromScenario(d) {
   const sc = (state.scenarios || []).find(x => x.id === d.scenarioId);
   if (!sc || sc.type !== 'house') return;
   _DC_PURCHASE_FIELDS.forEach(k => { if (sc.params && sc.params[k] !== undefined) d.params[k] = sc.params[k]; });
+  if (sc.params && sc.params.runningMonthly === undefined) delete d.params.runningMonthly;
 }
 function _dcSyncToScenario(d) {
   if (!d || !d.scenarioId) return;
@@ -14123,6 +14315,7 @@ function _dcSyncToScenario(d) {
   if (!sc || sc.type !== 'house') return;
   sc.params = sc.params || {};
   _DC_PURCHASE_FIELDS.forEach(k => { if (d.params[k] !== undefined) sc.params[k] = d.params[k]; });
+  if (d.params.runningMonthly === undefined) delete sc.params.runningMonthly;   // blank (estimated) travels too
   if (d.name) sc.name = d.name;
 }
 // Another purchase scenario in the same month and of the same kind, with different numbers.
@@ -14282,6 +14475,10 @@ function _dcNoPriceWorks(at, askedLabel) {
     return 'No price clears it in ' + askedLabel + ', because the block is cash rather than the monthly payment: '
          + 'the deposit itself would break your emergency cover. A smaller deposit, or simply more time to build savings, is what moves this — not a cheaper purchase.';
   }
+  if (at.binding === 'goals') {
+    return 'No price clears it in ' + askedLabel + ' without leaving a goal short or pushing financial independence past your retirement age. '
+         + 'A smaller purchase, buying later, or saving a little more each month would each help.';
+  }
   if (at.binding === 'downCash') {
     return 'In ' + askedLabel + ' your bank balance cannot pay this down payment and still keep your cushion. '
          + 'A smaller down payment, buying a little later, or moving money from investments into savings beforehand would each help.';
@@ -14344,6 +14541,7 @@ function initDecisionsUI() {
     { const F = document.getElementById('dcEditFields');
       if (F) {
         F.querySelectorAll('[data-dcp]').forEach(el => { const key = el.dataset.dcp; if (key === 'preset') return;
+          if (key === 'runningMonthly' && String(el.value).trim() === '') { delete _dcDraft.params.runningMonthly; return; }   // blank = estimated
           let v = (el.tagName === 'SELECT' || el.type === 'month') ? el.value : (el.value === '' ? 0 : (parseFloat(el.value) || 0));
           if (key === 'loanRate') v = v / 100; _dcDraft.params[key] = v; });
         F.querySelectorAll('[data-dcp-text]').forEach(el => { _dcDraft.params[el.dataset.dcpText] = el.value; });
