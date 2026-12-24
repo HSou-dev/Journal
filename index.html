@@ -2416,7 +2416,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.42';
+const APP_VERSION = '2026.12.03.44';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -3869,9 +3869,9 @@ function computeScenarioEffects(scenarios, monthsMeta, n, salaryGrowth, expenseG
         const pot = (state.investments || []).find(v => v && v.id === 'goalpot_' + sc.id);
         if (pot) {
           const key = pot.id + '_' + pot.name, c = _goalCalc(q), g = Math.max(0, Number(q.stepUp) || 0);
-          if (c.mode !== 'lump' && c.sip > 0) { invSips[key] = invSips[key] || new Array(n).fill(0); const s0 = findIdx(q.startMonth || q.month);
+          if (c.mode !== 'lump' && c.sip > 0) { invSips[key] = invSips[key] || new Array(n).fill(0); const s0 = findIdx(q.startMonth || shiftMonth(_nowYMkey(), 1));
             if (s0 >= 0) for (let i = s0; i < gi; i++) invSips[key][i] += c.sip * Math.pow(1 + g, Math.floor((i - s0) / 12)); }
-          if (c.mode !== 'sip' && c.lump > 0) { invLumps[key] = invLumps[key] || new Array(n).fill(0); const l0 = findIdx(q.lumpMonth || q.startMonth || q.month);
+          if (c.mode !== 'sip' && c.lump > 0) { invLumps[key] = invLumps[key] || new Array(n).fill(0); const l0 = findIdx(q.lumpMonth || q.startMonth || shiftMonth(_nowYMkey(), 1));
             if (l0 >= 0) for (let i = l0; i < gi; i += 12) { invLumps[key][i] += c.lump; if (q.lumpYearly !== 'yes') break; } }
           goalPotKey[gi] = key;
         }
@@ -6037,11 +6037,12 @@ function _goalCalc(q) {
   const P = GOAL_PRESETS[q.preset] || GOAL_PRESETS.ppf;
   const pre = P.rate != null ? P.rate : Math.max(0, Number(q.rate) || 0);
   const tax = P.tax || q.taxType || 'slab';
-  const startM = mIdx(q.startMonth || q.month), n = Math.max(1, gM - startM);
+  const nextIso = shiftMonth(_nowYMkey(), 1);
+  const startM = mIdx(q.startMonth || nextIso), n = Math.max(1, gM - startM);   // blank start = from next month (v2026.12.03.43)
   const rA = tax === 'exempt' ? pre : tax === 'ltcg' ? _dcAfterTax({ pre, tax: 'ltcg' }, Math.max(1, n / 12)) : pre * (1 - TAX_SLAB_EFF);
   const m = Math.pow(1 + rA, 1 / 12) - 1, g = Math.max(0, Number(q.stepUp) || 0);
   // lump sums: one, or one every year until the goal
-  const lumpM = mIdx(q.lumpMonth || q.startMonth || q.month);
+  const lumpM = mIdx(q.lumpMonth || q.startMonth || nextIso);
   let lumpFactor = 0;
   for (let k = lumpM; k < gM; k += 12) { lumpFactor += Math.pow(1 + rA, (gM - k) / 12); if (q.lumpYearly !== 'yes') break; }
   // SIP: monthly from the start month to the goal, rising by the step-up each year
@@ -6052,10 +6053,17 @@ function _goalCalc(q) {
   if (mode === 'lump') lump = lumpFactor > 0 ? T / lumpFactor : 0;
   else if (mode === 'both') { lump = Math.max(0, Number(q.lumpAmount) || 0); sip = sipFactor > 0 ? Math.max(0, T - lump * lumpFactor) / sipFactor : 0; }
   else sip = sipFactor > 0 ? T / sipFactor : 0;
+  // Your own amounts (v2026.12.03.44): typed over the calculated ones; the result says what they cover.
+  const needSip = sip, needLump = lump;
+  const ownSip = q.sipOwn === 'yes' && mode !== 'lump' && Number(q.sipAmount) > 0, ownLump = q.lumpOwn === 'yes' && mode === 'lump' && Number(q.lumpAmount) > 0;
+  if (ownSip) sip = Number(q.sipAmount);
+  if (ownLump) lump = Number(q.lumpAmount);
+  const covered = T > 0 ? (sip * sipFactor + (mode !== 'sip' ? lump * lumpFactor : 0)) / T : 1;
   const warns = [];
   if (P.cap) { const yr1 = sip * 12 + ((mode !== 'sip' && lumpM < startM + 12) ? lump : 0); if (yr1 > P.cap + 1) warns.push(`${P.name} takes at most ₹1.5 L a year per account; this needs about ${fmtMoney(Math.round(yr1), true)} in the first year, so combine accounts or instruments.`); }
   if (P.depositYears && n > P.depositYears * 12 && mode !== 'lump') warns.push(`${P.name} accepts deposits for ${P.depositYears} years only.`);
-  return { cost, share, target: T, fromExisting: cost - T, rA, pre, tax, n, sip, lump, mode, preset: P, warns, yrsTo, infl };
+  { const end = (typeof getHorizonEnd === 'function' ? getHorizonEnd() : state.horizonEnd) || ''; if (end && q.month && q.month > end) warns.push(`This goal is after your plan ends (${end}), so the plan cannot include it: extend the plan's end month.`); }
+  return { cost, share, target: T, fromExisting: cost - T, rA, pre, tax, n, sip, lump, mode, preset: P, warns, yrsTo, infl, needSip, needLump, ownSip, ownLump, covered };
 }
 // The goal's own pot (v2026.12.03.42): an investment owned by the goal, created or updated when the
 // goal is saved; its SIP and lump sums come from the goal while the goal is switched on.
@@ -6086,6 +6094,7 @@ function _goalResultHtml(q) {
     Cost then: <strong>${fmtMoney(Math.round(c.cost))}</strong> (${(c.infl * 100).toFixed(1)}% a year for ${c.yrsTo.toFixed(1)} years).<br>
     From the goal's own instrument (${Math.round(c.share * 100)}%): <strong>${fmtMoney(Math.round(c.target))}</strong> · from your existing investments: ${fmtMoney(Math.round(c.fromExisting))}.<br>
     ${escapeHtml(c.preset.name)} at ${pct(c.pre)}${c.tax === 'exempt' ? ', tax-free' : ' → ' + pct(c.rA) + ' after tax'}: put aside ${what}.
+    ${(c.ownSip || c.ownLump) ? `<div style="margin-top:4px;color:${c.covered >= 0.995 ? 'var(--accent-bright)' : 'var(--gold-bright)'};">Needed: ${c.ownSip ? fmtMoney(Math.round(c.needSip)) + ' a month' : fmtMoney(Math.round(c.needLump)) + (q.lumpYearly === 'yes' ? ' a year' : '')} · yours covers <strong>${Math.round(c.covered * 100)}%</strong> of the pot's share${c.covered < 0.995 ? ' (the rest would come from your existing investments)' : ''}.</div>` : ''}
     ${c.warns.length ? `<div style="color:var(--gold-bright);margin-top:4px;">${c.warns.map(escapeHtml).join('<br>')}</div>` : ''}
   </div>`;
 }
@@ -11405,7 +11414,7 @@ function defaultParamsForType(type) {
   if (type === 'retirement') return { startMonth: (yyyy + 20) + '-' + String(today.getMonth() + 1).padStart(2, '0'), expenseReductionPct: 30 };
   if (type === 'custom')     return { incomeOneOffs: [], expenseOneOffs: [], monthlyExpenseStart: '', monthlyExpenseAmount: 0, monthlyIncomeStart: '', monthlyIncomeAmount: 0 };
   if (type === 'revise')     return { changes: [ _rvBlankChange() ] };
-  if (type === 'goal') return { kind: 'education', label: 'Child education', target: 2500000, month: shiftMonth(currentCalendarMonth(), 18 * 12), inflation: 0.10 };
+  if (type === 'goal') { const nx = shiftMonth(currentCalendarMonth(), 1); return { kind: 'education', label: 'Child education', target: 2500000, month: shiftMonth(currentCalendarMonth(), 18 * 12), inflation: 0.10, share: 1, fundMode: 'sip', preset: 'ppf', startMonth: nx, stepUp: 0, lumpMonth: nx, lumpYearly: 'no' }; }
   if (type === 'invmove') { const inv = (state.investments || []).find(v => v && v.id !== 'savings'); return { action: 'invest', instrumentId: inv ? inv.id : '', amount: 0, month: shiftMonth(currentCalendarMonth(), 3), repeatYearly: 'no', endMonth: '' }; }
   if (type === 'monthlycost') return { label: 'New rent', month: shiftMonth(currentCalendarMonth(), 1), amount: 0, replaceKey: (getExpenseCats().find(c => c.key === 'exRent') ? 'exRent' : ''), upfront: 0, deposit: 0, depositBack: '' };
   return {};
@@ -11724,20 +11733,7 @@ function openScenarioEditor(scId) {
   document.getElementById('scEditTitle').textContent = `Edit · ${sc.name}`;
   const fields = document.getElementById('scEditFields');
   fields.innerHTML = renderScenarioFields(sc);
-  if (sc.type === 'goal') {
-    // live: re-work the amount as fields change (v2026.12.03.42)
-    const readGoal = () => { const q = Object.assign({}, sc.params);
-      fields.querySelectorAll('[data-sc-param]').forEach(el => { const k = el.dataset.scParam, v = el.value;
-        if (['target', 'lumpAmount'].includes(k)) q[k] = Number(v) || 0; else if (['inflation', 'rate', 'stepUp'].includes(k)) q[k] = v === '' ? (k === 'inflation' ? undefined : 0) : (Number(v) || 0) / 100; else if (k === 'share') q[k] = Number(v); else q[k] = v; });
-      return q; };
-    const refresh = () => { const q = readGoal(); const w = fields.querySelector('[data-goal-result-wrap]'); if (w) w.innerHTML = _goalResultHtml(q);
-      fields.querySelectorAll('[data-goal-custom]').forEach(x => x.style.display = q.preset === 'custom' ? '' : 'none');
-      fields.querySelectorAll('[data-goal-sip]').forEach(x => x.style.display = q.fundMode === 'lump' ? 'none' : '');
-      fields.querySelectorAll('[data-goal-lump]').forEach(x => x.style.display = q.fundMode === 'sip' ? 'none' : '');
-      const la = fields.querySelector('[data-sc-param="lumpAmount"]'); if (la) la.disabled = q.fundMode === 'lump'; };
-    if (fields._goalRefresh) { fields.removeEventListener('input', fields._goalRefresh); fields.removeEventListener('change', fields._goalRefresh); }
-    fields._goalRefresh = refresh; fields.addEventListener('input', refresh); fields.addEventListener('change', refresh);
-  } else if (fields._goalRefresh) { fields.removeEventListener('input', fields._goalRefresh); fields.removeEventListener('change', fields._goalRefresh); fields._goalRefresh = null; }
+
   bindScenarioFieldHandlers(sc);
   openScModal('scEditModal');
 }
@@ -11849,9 +11845,10 @@ function renderScenarioFields(sc) {
         <div class="field"><label>3 · Instrument (return and tax)</label>${sel('preset', Object.keys(GOAL_PRESETS).map(k => [k, GOAL_PRESETS[k].name + (GOAL_PRESETS[k].rate != null ? ' · ' + (GOAL_PRESETS[k].rate * 100).toFixed(1) + '%' + (GOAL_PRESETS[k].tax === 'exempt' ? ' tax-free' : ' taxed') : '')]), preset)}</div>
         <div class="field" data-goal-custom style="${preset === 'custom' ? '' : 'display:none;'}"><label>Your rate (% a year)</label><input type="number" data-sc-param="rate" min="0" max="30" step="0.1" value="${p.rate != null ? (Number(p.rate) * 100).toFixed(1) : ''}" /></div>
         <div class="field" data-goal-custom style="${preset === 'custom' ? '' : 'display:none;'}"><label>Taxed as</label>${sel('taxType', [['exempt', 'Tax-free'], ['slab', 'Interest at your slab'], ['ltcg', 'Gains at 13% when sold']], p.taxType || 'slab')}</div>
+        <div class="field" data-goal-sip style="${mode === 'lump' ? 'display:none;' : ''}"><label>SIP a month <a href="#" data-goal-reset="sip" style="font-size:10.5px;${p.sipOwn === 'yes' ? '' : 'display:none;'}">use calculated</a></label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-sc-param="sipAmount" data-goal-own="sip" min="0" step="any" value="${p.sipOwn === 'yes' && Number(p.sipAmount) > 0 ? p.sipAmount : Math.round(_goalCalc(Object.assign({}, p, { sipOwn: '' })).sip)}" /></div><input type="hidden" data-sc-param="sipOwn" value="${p.sipOwn === 'yes' ? 'yes' : ''}" /></div>
         <div class="field" data-goal-sip style="${mode === 'lump' ? 'display:none;' : ''}"><label>SIP starts</label><input type="month" data-sc-param="startMonth" value="${p.startMonth || ''}" /></div>
         <div class="field" data-goal-sip style="${mode === 'lump' ? 'display:none;' : ''}"><label>SIP rises each year by (%)</label><input type="number" data-sc-param="stepUp" min="0" max="50" step="1" value="${p.stepUp ? (Number(p.stepUp) * 100).toFixed(0) : ''}" placeholder="0" /></div>
-        <div class="field" data-goal-lump style="${mode === 'sip' ? 'display:none;' : ''}"><label>Lump sum${mode === 'both' ? '' : ' <span class="opt">worked out for you</span>'}</label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-sc-param="lumpAmount" min="0" step="any" value="${p.lumpAmount || ''}" ${mode === 'lump' ? 'disabled' : ''} /></div></div>
+        <div class="field" data-goal-lump style="${mode === 'sip' ? 'display:none;' : ''}"><label>Lump sum <a href="#" data-goal-reset="lump" style="font-size:10.5px;${p.lumpOwn === 'yes' ? '' : 'display:none;'}">use calculated</a></label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-sc-param="lumpAmount" data-goal-own="lump" min="0" step="any" value="${mode === 'lump' ? (p.lumpOwn === 'yes' && Number(p.lumpAmount) > 0 ? p.lumpAmount : Math.round(_goalCalc(Object.assign({}, p, { lumpOwn: '' })).lump)) : (p.lumpAmount || '')}" /></div><input type="hidden" data-sc-param="lumpOwn" value="${p.lumpOwn === 'yes' ? 'yes' : ''}" /></div>
         <div class="field" data-goal-lump style="${mode === 'sip' ? 'display:none;' : ''}"><label>Lump sum month</label><input type="month" data-sc-param="lumpMonth" value="${p.lumpMonth || ''}" /></div>
         <div class="field" data-goal-lump style="${mode === 'sip' ? 'display:none;' : ''}"><label>Lump sum every year?</label>${sel('lumpYearly', [['no', 'Just once'], ['yes', 'Every year until the goal']], p.lumpYearly || 'no')}</div>
       </div>
@@ -12166,7 +12163,35 @@ function _refreshInstrumentRowClosed(row, kind) {
   });
 }
 
+function _goalBindLive(sc) {
+  const fields = document.getElementById('scEditFields');
+  if (fields && sc && sc.type === 'goal') {
+    // live: re-work the amount as fields change, for new and existing goals (v2026.12.03.43)
+    const readGoal = () => { const q = Object.assign({}, sc.params);
+      fields.querySelectorAll('[data-sc-param]').forEach(el => { const k = el.dataset.scParam, v = el.value;
+        if (['target', 'lumpAmount', 'sipAmount'].includes(k)) q[k] = Number(v) || 0; else if (['inflation', 'rate', 'stepUp'].includes(k)) q[k] = v === '' ? (k === 'inflation' ? undefined : 0) : (Number(v) || 0) / 100; else if (k === 'share') q[k] = Number(v); else q[k] = v; });
+      return q; };
+    const refresh = () => { const q = readGoal(); const w = fields.querySelector('[data-goal-result-wrap]'); if (w) w.innerHTML = _goalResultHtml(q);
+      fields.querySelectorAll('[data-goal-custom]').forEach(x => x.style.display = q.preset === 'custom' ? '' : 'none');
+      fields.querySelectorAll('[data-goal-sip]').forEach(x => x.style.display = q.fundMode === 'lump' ? 'none' : '');
+      fields.querySelectorAll('[data-goal-lump]').forEach(x => x.style.display = q.fundMode === 'sip' ? 'none' : '');
+      // calculated boxes follow the goal unless you have typed your own
+      const sipEl = fields.querySelector('[data-sc-param="sipAmount"]'), lumpEl = fields.querySelector('[data-sc-param="lumpAmount"]');
+      const calc = _goalCalc(Object.assign({}, q, { sipOwn: '', lumpOwn: '' }));
+      if (sipEl && q.sipOwn !== 'yes' && document.activeElement !== sipEl) sipEl.value = Math.round(calc.sip);
+      if (lumpEl && q.fundMode === 'lump' && q.lumpOwn !== 'yes' && document.activeElement !== lumpEl) lumpEl.value = Math.round(calc.lump);
+      fields.querySelectorAll('[data-goal-reset]').forEach(a => { const own = (fields.querySelector('[data-sc-param="' + a.dataset.goalReset + 'Own"]') || {}).value === 'yes'; a.style.display = own ? '' : 'none'; }); };
+    const onOwn = e => { const t = e.target; if (!t || !t.dataset || !t.dataset.goalOwn) return; if (t.dataset.goalOwn === 'lump' && (fields.querySelector('[data-sc-param="fundMode"]') || {}).value !== 'lump') return;
+      const h = fields.querySelector('[data-sc-param="' + t.dataset.goalOwn + 'Own"]'); if (h) h.value = 'yes'; };
+    const onReset = e => { const a = e.target.closest && e.target.closest('[data-goal-reset]'); if (!a) return; e.preventDefault(); const h = fields.querySelector('[data-sc-param="' + a.dataset.goalReset + 'Own"]'); if (h) h.value = ''; refresh(); };
+    if (fields._goalOwn) { fields.removeEventListener('input', fields._goalOwn, true); fields.removeEventListener('click', fields._goalReset); }
+    fields._goalOwn = onOwn; fields._goalReset = onReset; fields.addEventListener('input', onOwn, true); fields.addEventListener('click', onReset);
+    if (fields._goalRefresh) { fields.removeEventListener('input', fields._goalRefresh); fields.removeEventListener('change', fields._goalRefresh); }
+    fields._goalRefresh = refresh; fields.addEventListener('input', refresh); fields.addEventListener('change', refresh);
+  } else if (fields && fields._goalRefresh) { fields.removeEventListener('input', fields._goalRefresh); fields.removeEventListener('change', fields._goalRefresh); fields._goalRefresh = null; }
+}
 function bindScenarioFieldHandlers(sc) {
+  _goalBindLive(sc);
   // Toggle handlers for sabbatical etc.
   document.querySelectorAll('#scEditFields .toggle[data-sc-toggle]').forEach(tog => {
     tog.querySelector('.switch').addEventListener('click', () => {
@@ -14433,6 +14458,15 @@ function _scLinkedQuestion(sc) { return (state.decisions || []).find(d => d.scen
 function _scInvestChange(sc) { return sc && sc.type === 'revise' ? ((sc.params || {}).changes || []).find(c => c && c.target === 'invest') : null; }
 function _scAskable(sc) { return !!sc && (sc.type === 'house' || sc.type === 'goal' || !!_scInvestChange(sc)); }
 function _dcSyncFromScenario(d) {
+  // Invest-more questions follow their linked scenario too (v2026.12.03.44): a SIP change in
+  // "Change my plan", or a goal (its SIP and start month).
+  if (d && !d._noSync && d.params && d.params.purchaseKind === 'invest' && d.params.linkScenarioId) {
+    const sc = (state.scenarios || []).find(x => x.id === d.params.linkScenarioId);
+    if (sc && sc.type === 'revise') { const ch = ((sc.params || {}).changes || []).find(c => c && c.target === 'invest' && c.id === d.params.instrumentId) || _scInvestChange(sc);
+      if (ch) { d.params.customAmount = Number(ch.newAmount) || 0; if (ch.from) d.params.month = ch.from; d.params.instrumentId = ch.id; } }
+    else if (sc && sc.type === 'goal') { const c = _goalCalc(sc.params); d.params.customAmount = c.mode === 'lump' ? 0 : Math.round(c.sip); if (sc.params.startMonth) d.params.month = sc.params.startMonth; }
+    return;
+  }
   if (!d || !d.scenarioId || d._noSync) return;   // a probe carries its own test inputs
   const sc = (state.scenarios || []).find(x => x.id === d.scenarioId);
   if (!sc || sc.type !== 'house') return;
@@ -14440,6 +14474,15 @@ function _dcSyncFromScenario(d) {
   if (sc.params && sc.params.runningMonthly === undefined) delete d.params.runningMonthly;
 }
 function _dcSyncToScenario(d) {
+  if (d && d.params && d.params.purchaseKind === 'invest' && d.params.linkScenarioId) {
+    const sc = (state.scenarios || []).find(x => x.id === d.params.linkScenarioId);
+    if (sc && sc.type === 'revise') { const ch = ((sc.params || {}).changes || []).find(c => c && c.target === 'invest' && c.id === d.params.instrumentId) || _scInvestChange(sc);
+      if (ch) { ch.newAmount = Math.max(0, Number(d.params.customAmount) || 0); if (d.params.month) ch.from = d.params.month; } }
+    else if (sc && sc.type === 'goal') { sc.params = sc.params || {};
+      sc.params.sipOwn = 'yes'; sc.params.sipAmount = Math.max(0, Number(d.params.customAmount) || 0); if (d.params.month) sc.params.startMonth = d.params.month;
+      if ((sc.params.fundMode || 'sip') === 'lump') sc.params.fundMode = 'both'; }
+    return;
+  }
   if (!d || !d.scenarioId) return;
   const sc = (state.scenarios || []).find(x => x.id === d.scenarioId);
   if (!sc || sc.type !== 'house') return;
