@@ -2416,7 +2416,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.41';
+const APP_VERSION = '2026.12.03.42';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -3836,6 +3836,8 @@ function computeScenarioEffects(scenarios, monthsMeta, n, salaryGrowth, expenseG
   const contribMul = new Array(n).fill(1);
   const invLumps = {};   // investment key -> month -> lump in (+) or out (-), from 'Invest or withdraw' scenarios
   const goalPulls = new Array(n).fill(0);   // month -> goal cost to take from the investment pool
+  const invSips = {};                       // investment key -> month -> a goal's regular SIP into its pot
+  const goalPotKey = new Array(n).fill(null); // month -> the pot that pays first
   // Per-investment contribution replacement from 'revise' scenarios, keyed like contribPerMonth
   // (id_name). null = no revision for that month; the engine then uses the scheduled amount.
   const contribOverride = {};
@@ -3864,6 +3866,15 @@ function computeScenarioEffects(scenarios, monthsMeta, n, salaryGrowth, expenseG
         const infl = (q.inflation !== undefined && q.inflation !== '' && isFinite(Number(q.inflation))) ? Number(q.inflation) : (Number(expenseGrowth) || 0.06);
         const cost = amt * Math.pow(1 + infl, yrsTo);
         const row = new Array(n).fill(0); row[gi] = cost; expenseDelta[gi] += cost; goalPulls[gi] += cost;
+        const pot = (state.investments || []).find(v => v && v.id === 'goalpot_' + sc.id);
+        if (pot) {
+          const key = pot.id + '_' + pot.name, c = _goalCalc(q), g = Math.max(0, Number(q.stepUp) || 0);
+          if (c.mode !== 'lump' && c.sip > 0) { invSips[key] = invSips[key] || new Array(n).fill(0); const s0 = findIdx(q.startMonth || q.month);
+            if (s0 >= 0) for (let i = s0; i < gi; i++) invSips[key][i] += c.sip * Math.pow(1 + g, Math.floor((i - s0) / 12)); }
+          if (c.mode !== 'sip' && c.lump > 0) { invLumps[key] = invLumps[key] || new Array(n).fill(0); const l0 = findIdx(q.lumpMonth || q.startMonth || q.month);
+            if (l0 >= 0) for (let i = l0; i < gi; i += 12) { invLumps[key][i] += c.lump; if (q.lumpYearly !== 'yes') break; } }
+          goalPotKey[gi] = key;
+        }
         scRows.push({ label: (q.label || sc.name || 'Goal') + ' (paid from investments)', kind: 'expense', values: row, lump: true, goal: true });
       }
     } else if (sc.type === 'invmove') {
@@ -4203,7 +4214,7 @@ function computeScenarioEffects(scenarios, monthsMeta, n, salaryGrowth, expenseG
   // the same way they apply to the base, or a revision would leak through a retirement cut.
   applyRevisions(scenarios, monthsMeta, n, reviseCtx, expenseMul, contribMul, expenseDelta, contribOverride, breakdowns, incomeMul, incomeDelta);
 
-  return { goalPulls, invLumps, incomeDelta, expenseDelta, assetDelta, liabDelta, incomeMul, expenseMul, contribMul, contribOverride, breakdowns };
+  return { goalPulls, invSips, goalPotKey, invLumps, incomeDelta, expenseDelta, assetDelta, liabDelta, incomeMul, expenseMul, contribMul, contribOverride, breakdowns };
 }
 
 // Flatten every 'revise' scenario's changes into one list, grouped per target and ordered so the
@@ -6004,6 +6015,81 @@ function _purchaseRunningMonthly(p) {
   return 0;
 }
 // Fixed or floating rate: set on the purchase, else house and land floating, car and other fixed.
+// ---- Goals: how much to put aside (v2026.12.03.42) ----
+// Presets for the goal's own, secure instrument (rates as of Dec 2026; reviewed quarterly).
+const GOAL_PRESETS = {
+  ssy:  { name: 'Sukanya Samriddhi', rate: 0.082, tax: 'exempt', cap: 150000, depositYears: 15, note: 'girl child only; ₹1.5 L a year per account; deposits for 15 years' },
+  ppf:  { name: 'PPF', rate: 0.071, tax: 'exempt', cap: 150000, note: '₹1.5 L a year per account (each of you can have one); 15-year lock-in' },
+  nsc:  { name: 'NSC', rate: 0.077, tax: 'slab', note: '5-year certificates; interest taxed at your slab' },
+  fd:   { name: 'FD / RD', rate: 0.07, tax: 'slab', note: 'bank deposits; interest taxed at your slab' },
+  custom: { name: 'Your own', rate: null, tax: null }
+};
+function _goalCalc(q) {
+  q = q || {};
+  const [ny, nm] = _nowYMkey().split('-').map(Number);
+  const mIdx = iso => { const [y, m] = String(iso || '').split('-').map(Number); return y * 12 + m; };
+  const gM = mIdx(q.month), nowM = ny * 12 + nm;
+  const yrsTo = Math.max(0, (gM - nowM) / 12);
+  const infl = (q.inflation !== undefined && q.inflation !== '' && isFinite(Number(q.inflation))) ? Number(q.inflation) : (Number(state.expenseGrowthRate) || 0.06);
+  const cost = Math.max(0, Number(q.target) || 0) * Math.pow(1 + infl, yrsTo);
+  const share = [0.6, 0.8, 1].includes(Number(q.share)) ? Number(q.share) : 1;
+  const T = cost * share;
+  const P = GOAL_PRESETS[q.preset] || GOAL_PRESETS.ppf;
+  const pre = P.rate != null ? P.rate : Math.max(0, Number(q.rate) || 0);
+  const tax = P.tax || q.taxType || 'slab';
+  const startM = mIdx(q.startMonth || q.month), n = Math.max(1, gM - startM);
+  const rA = tax === 'exempt' ? pre : tax === 'ltcg' ? _dcAfterTax({ pre, tax: 'ltcg' }, Math.max(1, n / 12)) : pre * (1 - TAX_SLAB_EFF);
+  const m = Math.pow(1 + rA, 1 / 12) - 1, g = Math.max(0, Number(q.stepUp) || 0);
+  // lump sums: one, or one every year until the goal
+  const lumpM = mIdx(q.lumpMonth || q.startMonth || q.month);
+  let lumpFactor = 0;
+  for (let k = lumpM; k < gM; k += 12) { lumpFactor += Math.pow(1 + rA, (gM - k) / 12); if (q.lumpYearly !== 'yes') break; }
+  // SIP: monthly from the start month to the goal, rising by the step-up each year
+  let sipFactor = 0;
+  for (let k = 0; k < n; k++) sipFactor += Math.pow(1 + g, Math.floor(k / 12)) * Math.pow(1 + m, n - k);
+  const mode = q.fundMode || 'sip';
+  let sip = 0, lump = 0;
+  if (mode === 'lump') lump = lumpFactor > 0 ? T / lumpFactor : 0;
+  else if (mode === 'both') { lump = Math.max(0, Number(q.lumpAmount) || 0); sip = sipFactor > 0 ? Math.max(0, T - lump * lumpFactor) / sipFactor : 0; }
+  else sip = sipFactor > 0 ? T / sipFactor : 0;
+  const warns = [];
+  if (P.cap) { const yr1 = sip * 12 + ((mode !== 'sip' && lumpM < startM + 12) ? lump : 0); if (yr1 > P.cap + 1) warns.push(`${P.name} takes at most ₹1.5 L a year per account; this needs about ${fmtMoney(Math.round(yr1), true)} in the first year, so combine accounts or instruments.`); }
+  if (P.depositYears && n > P.depositYears * 12 && mode !== 'lump') warns.push(`${P.name} accepts deposits for ${P.depositYears} years only.`);
+  return { cost, share, target: T, fromExisting: cost - T, rA, pre, tax, n, sip, lump, mode, preset: P, warns, yrsTo, infl };
+}
+// The goal's own pot (v2026.12.03.42): an investment owned by the goal, created or updated when the
+// goal is saved; its SIP and lump sums come from the goal while the goal is switched on.
+function _goalEnsurePot(sc) {
+  if (!sc || sc.type !== 'goal') return;
+  const q = sc.params || {}, P = GOAL_PRESETS[q.preset] || GOAL_PRESETS.ppf, id = 'goalpot_' + sc.id;
+  const rate = P.rate != null ? P.rate : Math.max(0, Number(q.rate) || 0), tax = P.tax || q.taxType || 'slab';
+  const taxType = tax === 'exempt' ? 'exempt' : tax === 'ltcg' ? 'equity' : 'slab';
+  const name = ((q.label || sc.name || 'Goal') + ' pot').slice(0, 60);
+  state.investments = state.investments || [];
+  let inv = state.investments.find(v => v && v.id === id);
+  if (!inv) { inv = { id, name, balance: 0, monthlyContribution: 0, rate, liquid: false, compoundsMonthly: true, color: '#b58fd6', events: [], taxType, goalId: sc.id }; state.investments.push(inv); }
+  else Object.assign(inv, { name, rate, taxType, goalId: sc.id });
+}
+function _goalRemovePot(sc) {
+  const id = 'goalpot_' + (sc && sc.id), inv = (state.investments || []).find(v => v && v.id === id);
+  if (!inv) return;
+  const hasTx = (state.transactions || []).some(t => t && t.investmentId === id);
+  if (!(Number(inv.balance) > 0) && !hasTx) state.investments = state.investments.filter(v => v !== inv);
+}
+function _goalResultHtml(q) {
+  const c = _goalCalc(q);
+  const pct = x => (x * 100).toFixed(1) + '%';
+  const what = c.mode === 'lump' ? `<strong>${fmtMoney(Math.round(c.lump))}</strong> lump sum${q.lumpYearly === 'yes' ? ' every year' : ''}`
+             : c.mode === 'both' ? `<strong>${fmtMoney(Math.round(c.sip))} a month</strong>${Number(q.stepUp) > 0 ? ' to start (rising ' + (Number(q.stepUp) * 100).toFixed(0) + '% a year)' : ''} plus your ${fmtMoney(Math.round(c.lump))} lump sum${q.lumpYearly === 'yes' ? ' each year' : ''}`
+             : `<strong>${fmtMoney(Math.round(c.sip))} a month</strong>${Number(q.stepUp) > 0 ? ' to start (rising ' + (Number(q.stepUp) * 100).toFixed(0) + '% a year)' : ''}`;
+  return `<div data-goal-result style="border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:10px;font-size:12.5px;line-height:1.6;">
+    Cost then: <strong>${fmtMoney(Math.round(c.cost))}</strong> (${(c.infl * 100).toFixed(1)}% a year for ${c.yrsTo.toFixed(1)} years).<br>
+    From the goal's own instrument (${Math.round(c.share * 100)}%): <strong>${fmtMoney(Math.round(c.target))}</strong> · from your existing investments: ${fmtMoney(Math.round(c.fromExisting))}.<br>
+    ${escapeHtml(c.preset.name)} at ${pct(c.pre)}${c.tax === 'exempt' ? ', tax-free' : ' → ' + pct(c.rA) + ' after tax'}: put aside ${what}.
+    ${c.warns.length ? `<div style="color:var(--gold-bright);margin-top:4px;">${c.warns.map(escapeHtml).join('<br>')}</div>` : ''}
+  </div>`;
+}
+
 function _purchaseRateType(p) { return (p && (p.rateType === 'fixed' || p.rateType === 'floating')) ? p.rateType : ((p && (p.purchaseKind === 'house' || p.purchaseKind === 'land')) ? 'floating' : 'fixed'); }
 
 function _defaultRetire() {
@@ -6486,7 +6572,8 @@ function runProjection(overrides={}) {
   //      increment month (per hikesForMonth/expBumpMonth logic). No mid-year adjustments.
   const bal = {}, contribSeries = {}, contribPerMonth = {};
   const goalFromPool = new Array(months.length).fill(0);   // how much of each month's goals the investments paid
-  const lumpContrib = new Array(months.length).fill(0);    // one-off money into (+) or out of (-) investments: lump sums, withdrawals, goal payouts (v2026.12.03.41)
+  const lumpContrib = new Array(months.length).fill(0);
+  const goalFromPot = new Array(months.length).fill(0);    // how much of a goal its own pot paid    // one-off money into (+) or out of (-) investments: lump sums, withdrawals, goal payouts (v2026.12.03.41)
   investments.forEach(inv => { const k = inv.id + '_' + inv.name; bal[k] = []; contribSeries[k] = []; contribPerMonth[k] = []; });
   const invPrev = {};
   investments.forEach(inv => { invPrev[inv.id + '_' + inv.name] = inv.balance; });
@@ -6552,6 +6639,8 @@ function runProjection(overrides={}) {
       if (_retire && _retire.contribStopISO && months[i].iso >= _retire.contribStopISO) {
         contrib = 0;
       }
+      { const gs = (scEffects.invSips && scEffects.invSips[k]) ? (scEffects.invSips[k][i] || 0) : 0;
+        if (gs && i >= _anchorIdx && tl.active && !tl.closeHere) contrib += gs; }   // a goal's SIP: a regular SIP, not a one-off
       { const lump = (scEffects.invLumps && scEffects.invLumps[k]) ? (scEffects.invLumps[k][i] || 0) : 0;
         if (lump && i >= _anchorIdx && tl.active && !tl.closeHere) {
           const prevB = i > 0 ? ((bal[k] || [])[i - 1] || 0) : (Number(inv.balance) || 0);
@@ -6597,11 +6686,16 @@ function runProjection(overrides={}) {
     // goal's cost (an expense), so cash only carries what the pool could not.
     { const gp = (scEffects.goalPulls || [])[i] || 0;
       if (gp > 0 && i >= _anchorIdx) {
-        let tot = 0; investments.forEach(inv => { tot += Math.max(0, (bal[inv.id + '_' + inv.name] || [])[i] || 0); });
-        const take = Math.min(gp, tot);
-        if (take > 0) investments.forEach(inv => { const k = inv.id + '_' + inv.name, b0 = Math.max(0, bal[k][i] || 0), part = take * b0 / tot;
+        // the goal's own pot pays first, then your other investments in proportion to their size
+        const potK = (scEffects.goalPotKey || [])[i]; let need = gp, fromPot = 0;
+        if (potK && bal[potK]) { const pb = Math.max(0, bal[potK][i] || 0); fromPot = Math.min(need, pb);
+          if (fromPot > 0) { bal[potK][i] = pb - fromPot; invPrev[potK] = bal[potK][i]; contribPerMonth[potK][i] -= fromPot; cumContrib[potK] -= fromPot; contribSeries[potK][i] = cumContrib[potK]; }
+          need -= fromPot; }
+        let tot = 0; investments.forEach(inv => { const k = inv.id + '_' + inv.name; if (k !== potK) tot += Math.max(0, (bal[k] || [])[i] || 0); });
+        const take = Math.min(need, tot);
+        if (take > 0) investments.forEach(inv => { const k = inv.id + '_' + inv.name; if (k === potK) return; const b0 = Math.max(0, bal[k][i] || 0), part = take * b0 / tot;
           bal[k][i] = b0 - part; invPrev[k] = bal[k][i]; contribPerMonth[k][i] -= part; cumContrib[k] -= part; contribSeries[k][i] = cumContrib[k]; });
-        monthInvestContrib -= take; goalFromPool[i] = take; lumpContrib[i] -= take;
+        monthInvestContrib -= (fromPot + take); goalFromPool[i] = fromPot + take; lumpContrib[i] -= (fromPot + take); goalFromPot[i] = fromPot;
       } }
 
     // Cash flow:
@@ -6697,7 +6791,7 @@ function runProjection(overrides={}) {
   const cumSurplus = []; let cs = 0;
   for (const s of surplus) { cs += s; cumSurplus.push(cs); }
 
-  return { months, labels:months.map(m=>m.label), isos:months.map(m=>m.iso), totalIncome, totalExpense, surplus, cumSurplus, emiMonthly, investments, bal, netWorth, contribSeries, contribPerMonth, accounts, accountBal, cashSeries, liabSeries, cashRate, salaryMul, expGrowthMul, p1Series, p2Series, oneOffIncSeries, expCategorySeries, oneOffExpSeries, cashContribSeries, growContrib, redemptionInflow, invTimeline, goalFromPool, lumpContrib, goalPulls: scEffects.goalPulls, scAssetSeries, scLiabSeries, emiDebtSeries, emiDebtByLoan, plannedIncomeOcc, plannedExpenseOcc, scenarioBreakdowns: scEffects.breakdowns, reviseBase: reviseCtx };
+  return { months, labels:months.map(m=>m.label), isos:months.map(m=>m.iso), totalIncome, totalExpense, surplus, cumSurplus, emiMonthly, investments, bal, netWorth, contribSeries, contribPerMonth, accounts, accountBal, cashSeries, liabSeries, cashRate, salaryMul, expGrowthMul, p1Series, p2Series, oneOffIncSeries, expCategorySeries, oneOffExpSeries, cashContribSeries, growContrib, redemptionInflow, invTimeline, goalFromPool, goalFromPot, lumpContrib, goalPulls: scEffects.goalPulls, scAssetSeries, scLiabSeries, emiDebtSeries, emiDebtByLoan, plannedIncomeOcc, plannedExpenseOcc, scenarioBreakdowns: scEffects.breakdowns, reviseBase: reviseCtx };
 }
 
 // ---- PATCH: Fix runProjection for correct increment logic, cash balance, and opening balances ----
@@ -11346,7 +11440,9 @@ function scenarioSummary(sc) {
   if (sc.type === 'goal') {
     const [ny, nm] = currentCalendarMonth().split('-').map(Number), [gy, gm] = (p.month || currentCalendarMonth()).split('-').map(Number);
     const yrs = Math.max(0, ((gy * 12 + gm) - (ny * 12 + nm)) / 12), infl = (p.inflation !== undefined && p.inflation !== '') ? Number(p.inflation) : (state.expenseGrowthRate || 0.06);
-    return `${p.month || '?'} · ${fmtMoney(p.target || 0, true)} today → ${fmtMoney((p.target || 0) * Math.pow(1 + infl, yrs), true)} then (${(infl * 100).toFixed(1)}% a year)`;
+    const c = _goalCalc(p);
+    const need = c.mode === 'lump' ? fmtMoney(Math.round(c.lump), true) + ' lump sum' : fmtMoney(Math.round(c.sip), true) + '/mo' + (c.mode === 'both' ? ' + lump sum' : '');
+    return `${p.month || '?'} · ${fmtMoney(p.target || 0, true)} today → ${fmtMoney((p.target || 0) * Math.pow(1 + infl, yrs), true)} then · ${Math.round(c.share * 100)}% from ${escapeHtml(c.preset.name)}: ${need}`;
   }
   if (sc.type === 'invmove') {
     const inv = (state.investments || []).find(v => v && v.id === p.instrumentId);
@@ -11628,6 +11724,20 @@ function openScenarioEditor(scId) {
   document.getElementById('scEditTitle').textContent = `Edit · ${sc.name}`;
   const fields = document.getElementById('scEditFields');
   fields.innerHTML = renderScenarioFields(sc);
+  if (sc.type === 'goal') {
+    // live: re-work the amount as fields change (v2026.12.03.42)
+    const readGoal = () => { const q = Object.assign({}, sc.params);
+      fields.querySelectorAll('[data-sc-param]').forEach(el => { const k = el.dataset.scParam, v = el.value;
+        if (['target', 'lumpAmount'].includes(k)) q[k] = Number(v) || 0; else if (['inflation', 'rate', 'stepUp'].includes(k)) q[k] = v === '' ? (k === 'inflation' ? undefined : 0) : (Number(v) || 0) / 100; else if (k === 'share') q[k] = Number(v); else q[k] = v; });
+      return q; };
+    const refresh = () => { const q = readGoal(); const w = fields.querySelector('[data-goal-result-wrap]'); if (w) w.innerHTML = _goalResultHtml(q);
+      fields.querySelectorAll('[data-goal-custom]').forEach(x => x.style.display = q.preset === 'custom' ? '' : 'none');
+      fields.querySelectorAll('[data-goal-sip]').forEach(x => x.style.display = q.fundMode === 'lump' ? 'none' : '');
+      fields.querySelectorAll('[data-goal-lump]').forEach(x => x.style.display = q.fundMode === 'sip' ? 'none' : '');
+      const la = fields.querySelector('[data-sc-param="lumpAmount"]'); if (la) la.disabled = q.fundMode === 'lump'; };
+    if (fields._goalRefresh) { fields.removeEventListener('input', fields._goalRefresh); fields.removeEventListener('change', fields._goalRefresh); }
+    fields._goalRefresh = refresh; fields.addEventListener('input', refresh); fields.addEventListener('change', refresh);
+  } else if (fields._goalRefresh) { fields.removeEventListener('input', fields._goalRefresh); fields.removeEventListener('change', fields._goalRefresh); fields._goalRefresh = null; }
   bindScenarioFieldHandlers(sc);
   openScModal('scEditModal');
 }
@@ -11725,15 +11835,28 @@ function renderScenarioFields(sc) {
   }
   if (sc.type === 'goal') {
     const kinds = { education: ['Education', 0.10], wedding: ['Wedding', 0.07], travel: ['Travel', 0.06], other: ['Other', null] };
+    const sel = (key, opts, cur0) => `<select data-sc-param="${key}">${opts.map(([v, l]) => `<option value="${v}" ${String(v) === String(cur0) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    const preset = p.preset || 'ppf', mode = p.fundMode || 'sip';
     return nameField + `
       <div class="grid-2" style="gap:10px;">
         <div class="field"><label>Goal</label><input type="text" data-sc-param="label" value="${escapeHtml(p.label || '')}" placeholder="e.g. Child education" /></div>
-        <div class="field"><label>Type</label><select data-sc-param="kind">${Object.keys(kinds).map(k => `<option value="${k}" ${k === (p.kind || 'other') ? 'selected' : ''}>${kinds[k][0]}</option>`).join('')}</select></div>
+        <div class="field"><label>Type</label>${sel('kind', Object.keys(kinds).map(k => [k, kinds[k][0]]), p.kind || 'other')}</div>
         <div class="field"><label>Target in today's money</label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-sc-param="target" min="0" step="any" value="${p.target || 0}" /></div></div>
         <div class="field"><label>When</label><input type="month" data-sc-param="month" value="${p.month || ''}" /></div>
         <div class="field"><label>Its inflation (% a year)</label><input type="number" data-sc-param="inflation" min="0" max="50" step="0.5" value="${((p.inflation !== undefined && p.inflation !== '' ? Number(p.inflation) : (kinds[p.kind || 'other'][1] ?? (state.expenseGrowthRate || 0.06))) * 100).toFixed(1)}" /></div>
+        <div class="field"><label>1 · From a new instrument for this goal</label>${sel('share', [[0.6, '60% (rest from existing investments)'], [0.8, '80%'], [1, '100%']], [0.6, 0.8, 1].includes(Number(p.share)) ? Number(p.share) : 1)}</div>
+        <div class="field"><label>2 · How you'll fund it</label>${sel('fundMode', [['sip', 'Monthly SIP'], ['lump', 'Lump sum'], ['both', 'Both']], mode)}</div>
+        <div class="field"><label>3 · Instrument (return and tax)</label>${sel('preset', Object.keys(GOAL_PRESETS).map(k => [k, GOAL_PRESETS[k].name + (GOAL_PRESETS[k].rate != null ? ' · ' + (GOAL_PRESETS[k].rate * 100).toFixed(1) + '%' + (GOAL_PRESETS[k].tax === 'exempt' ? ' tax-free' : ' taxed') : '')]), preset)}</div>
+        <div class="field" data-goal-custom style="${preset === 'custom' ? '' : 'display:none;'}"><label>Your rate (% a year)</label><input type="number" data-sc-param="rate" min="0" max="30" step="0.1" value="${p.rate != null ? (Number(p.rate) * 100).toFixed(1) : ''}" /></div>
+        <div class="field" data-goal-custom style="${preset === 'custom' ? '' : 'display:none;'}"><label>Taxed as</label>${sel('taxType', [['exempt', 'Tax-free'], ['slab', 'Interest at your slab'], ['ltcg', 'Gains at 13% when sold']], p.taxType || 'slab')}</div>
+        <div class="field" data-goal-sip style="${mode === 'lump' ? 'display:none;' : ''}"><label>SIP starts</label><input type="month" data-sc-param="startMonth" value="${p.startMonth || ''}" /></div>
+        <div class="field" data-goal-sip style="${mode === 'lump' ? 'display:none;' : ''}"><label>SIP rises each year by (%)</label><input type="number" data-sc-param="stepUp" min="0" max="50" step="1" value="${p.stepUp ? (Number(p.stepUp) * 100).toFixed(0) : ''}" placeholder="0" /></div>
+        <div class="field" data-goal-lump style="${mode === 'sip' ? 'display:none;' : ''}"><label>Lump sum${mode === 'both' ? '' : ' <span class="opt">worked out for you</span>'}</label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-sc-param="lumpAmount" min="0" step="any" value="${p.lumpAmount || ''}" ${mode === 'lump' ? 'disabled' : ''} /></div></div>
+        <div class="field" data-goal-lump style="${mode === 'sip' ? 'display:none;' : ''}"><label>Lump sum month</label><input type="month" data-sc-param="lumpMonth" value="${p.lumpMonth || ''}" /></div>
+        <div class="field" data-goal-lump style="${mode === 'sip' ? 'display:none;' : ''}"><label>Lump sum every year?</label>${sel('lumpYearly', [['no', 'Just once'], ['yes', 'Every year until the goal']], p.lumpYearly || 'no')}</div>
       </div>
-      <div style="margin-top:10px;font-size:11.5px;color:var(--ink-muted);font-style:italic;font-family:'Fraunces',serif;">Paid from your investments when due (each in proportion to its size), so your planned SIPs and growth count towards it. Education costs typically rise about 10% a year, weddings about 7%.</div>`;
+      <div data-goal-result-wrap>${_goalResultHtml(p)}</div>
+      <div style="margin-top:8px;font-size:11.5px;color:var(--ink-muted);font-style:italic;font-family:'Fraunces',serif;">${escapeHtml((GOAL_PRESETS[preset] || {}).note || '')} On the date, this goal is paid from your investments. Education costs typically rise about 10% a year, weddings about 7%.</div>`;
   }
   if (sc.type === 'invmove') {
     const invs = (state.investments || []).filter(v => v && v.id !== 'savings');
@@ -12289,6 +12412,7 @@ function readScenarioEditFields(sc) {
     const inputMode = (input.getAttribute('inputmode') || '').toLowerCase();
     const isNumericField = input.type === 'number' || promoted ||
                            inputMode === 'decimal' || inputMode === 'numeric';
+    if (sc.type === 'goal' && key === 'share') { sc.params.share = [0.6, 0.8, 1].includes(Number(input.value)) ? Number(input.value) : 1; return; }   // a number, not text
     // Running costs: blank means "estimate it", not zero (v2026.12.03.40).
     if (key === 'runningMonthly') { if (String(input.value).trim() === '') { delete sc.params.runningMonthly; } else { sc.params.runningMonthly = Math.max(0, Number(input.value) || 0); } return; }
     if (isNumericField) {
@@ -12300,6 +12424,7 @@ function readScenarioEditFields(sc) {
       const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
       if (key === 'loanRate') { sc.params.loanRate = clamp(v, 0, 50) / 100; return; }
       if (key === 'inflation') { sc.params.inflation = clamp(v, 0, 50) / 100; return; }   // a goal's own inflation, typed as %
+      if (sc.type === 'goal' && (key === 'rate' || key === 'stepUp')) { sc.params[key] = clamp(v, 0, 50) / 100; return; }
       if (key === 'assetGrowthPct') { sc.params.assetGrowth = clamp(v, -20, 30) / 100; return; }
       sc.params[key] = v;
     } else {
@@ -14306,7 +14431,7 @@ function _dcTestBlock(k, w, A, at) {
 const _DC_PURCHASE_FIELDS = ['month','purchaseKind','cost','downMode','downPct','downAmount','loanYears','loanRate','rateType','runningMonthly','fuel','useDailyKm','useDaysWeek','useWeekendKm','useTripsYear','useTripKm','kmPerMonth'];
 function _scLinkedQuestion(sc) { return (state.decisions || []).find(d => d.scenarioId === sc.id || (d.params && d.params.linkScenarioId === sc.id)) || null; }
 function _scInvestChange(sc) { return sc && sc.type === 'revise' ? ((sc.params || {}).changes || []).find(c => c && c.target === 'invest') : null; }
-function _scAskable(sc) { return !!sc && (sc.type === 'house' || !!_scInvestChange(sc)); }
+function _scAskable(sc) { return !!sc && (sc.type === 'house' || sc.type === 'goal' || !!_scInvestChange(sc)); }
 function _dcSyncFromScenario(d) {
   if (!d || !d.scenarioId || d._noSync) return;   // a probe carries its own test inputs
   const sc = (state.scenarios || []).find(x => x.id === d.scenarioId);
@@ -14339,7 +14464,15 @@ function _askAboutScenario(scId) {
   let d = _scLinkedQuestion(sc);
   if (!d) {
     if (!Array.isArray(state.decisions)) state.decisions = [];
-    if (sc.type === 'house') {
+    if (sc.type === 'goal') {
+      // Fund a goal (v2026.12.03.42): an Invest-more question on the goal's own pot, from the goal's
+      // start month, with your figure = the SIP the goal needs; the goal itself is left out of the
+      // background while testing, so its SIP is not counted twice.
+      _goalEnsurePot(sc);
+      const q = sc.params || {}, c = _goalCalc(q);
+      d = { id: 'dc_' + Math.random().toString(36).slice(2, 9), name: 'Fund: ' + (q.label || sc.name || 'goal'), appetite: 'comfortable',
+            params: { purchaseKind: 'invest', instrumentId: 'goalpot_' + sc.id, month: q.startMonth || shiftMonth(_nowYMkey(), 1), customAmount: c.mode === 'lump' ? 0 : Math.round(c.sip), linkScenarioId: sc.id, goalId: sc.id } };
+    } else if (sc.type === 'house') {
       d = { id: 'dc_' + Math.random().toString(36).slice(2, 9), name: sc.name || 'Purchase', appetite: 'comfortable', scenarioId: sc.id, params: {} };
       _DC_PURCHASE_FIELDS.forEach(k => { if (sc.params && sc.params[k] !== undefined) d.params[k] = sc.params[k]; });
     } else {
@@ -14354,8 +14487,51 @@ function _askAboutScenario(scId) {
   setTimeout(() => { const el = document.getElementById('dcDetail'); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, 50);
 }
 
+// ---- Allocate between a goal and your planned SIP increase (v2026.12.03.42) ----
+// Goal share 60 / 80 / 100% x the largest switched-on SIP increase as planned / halved / not made:
+// lowest money left each month (next 3 years, after every SIP), goal met?, independence age.
+function _goalAllocData(d) {
+  const gid = d.params && d.params.goalId, goal = (state.scenarios || []).find(s => s.id === gid && s.type === 'goal');
+  if (!goal) return null;
+  // the biggest planned SIP increase among switched-on scenarios
+  let inc = null;
+  (state.scenarios || []).filter(s => s && s.enabled !== false && s.type === 'revise').forEach(s => ((s.params || {}).changes || []).forEach(c => {
+    if (!c || c.target !== 'invest' || String(c.id).indexOf('goalpot_') === 0) return;
+    const inv = (state.investments || []).find(v => v && v.id === c.id); if (!inv) return;
+    const up = (Number(c.newAmount) || 0) - (Number(inv.monthlyContribution) || 0);
+    if (up > 0 && (!inc || up > inc.up)) inc = { sc: s, ch: c, inv, up, base: Number(inv.monthlyContribution) || 0 };
+  }));
+  const rows = inc ? [['as planned', inc.base + inc.up], ['halved', inc.base + inc.up / 2], ['not made', inc.base]] : [['as planned', null]];
+  const shares = [0.6, 0.8, 1];
+  const others = _dcBackdrop(gid).filter(s => !inc || s.id !== inc.sc.id);
+  const start = (goal.params || {}).startMonth || shiftMonth(_nowYMkey(), 1);
+  const cells = rows.map(([lbl, amt]) => shares.map(sh => {
+    const g = JSON.parse(JSON.stringify(goal)); g.params.share = sh; g.enabled = true;
+    const scen = others.concat([g]);
+    if (inc) { const r = JSON.parse(JSON.stringify(inc.sc)); r.params.changes = r.params.changes.map(c => (c === inc.ch || (c.id === inc.ch.id && c.target === 'invest')) ? Object.assign({}, c, { newAmount: amt }) : c); scen.push(r); }
+    const pr = runProjection({ scenarios: scen });
+    const L = _dcOneOffSeries(pr), i0 = Math.max(0, pr.isos.indexOf(start));
+    let low = Infinity; for (let i = i0; i < Math.min(pr.isos.length, i0 + 36); i++) low = Math.min(low, _dcLeftOverAt(pr, i, L));
+    const gi = pr.isos.indexOf(g.params.month), short = gi >= 0 ? Math.max(0, ((pr.goalPulls || [])[gi] || 0) - ((pr.goalFromPool || [])[gi] || 0)) : 0;
+    const fi = _fiIndex(pr), fiAge = fi >= 0 ? _ageAtMonth(1, pr.isos[fi]) : null;
+    return { share: sh, sip: _goalCalc(g.params).sip, low, short, fiAge, mf: amt };
+  }));
+  return { goal, inc, rows, shares, cells };
+}
+function _goalAllocCard(d) {
+  let D = null; try { D = _goalAllocData(d); } catch (e) { return ''; }
+  if (!D) return '';
+  const head = D.shares.map(sh => `<th style="padding:6px;text-align:right;">${Math.round(sh * 100)}% from the pot<div style="font-weight:400;">${fmtMoney(Math.round(D.cells[0][D.shares.indexOf(sh)].sip), true)}/mo</div></th>`).join('');
+  const body = D.rows.map(([lbl, amt], r) => `<tr style="border-top:1px solid var(--line);"><td style="padding:6px;">${D.inc ? escapeHtml(D.inc.inv.name) + ' increase ' + lbl + '<div style="font-size:10.5px;color:var(--ink-muted);">' + fmtMoney(Math.round(amt), true) + '/mo</div>' : 'Your plan'}</td>${D.cells[r].map(c => `<td style="padding:6px;text-align:right;line-height:1.45;"><span style="color:${c.low < 0 ? 'var(--red)' : 'var(--ink)'};">${c.low < 0 ? '−' : ''}${fmtMoney(Math.abs(Math.round(c.low)), true)} left</span><div style="font-size:10.5px;color:${c.short > 0.5 ? 'var(--red)' : 'var(--accent-bright)'};">${c.short > 0.5 ? 'goal short ' + fmtMoney(Math.round(c.short), true) : 'goal met ✓'}</div><div style="font-size:10.5px;color:var(--ink-muted);">independent at ${c.fiAge != null ? c.fiAge : '—'}</div></td>`).join('')}</tr>`).join('');
+  return `<div class="card" data-goal-alloc style="margin-bottom:16px;">
+    <div class="card-head">Allocate between this goal and ${D.inc ? 'your ' + escapeHtml(D.inc.inv.name) + ' increase' : 'your plan'}</div>
+    <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:var(--ink-muted);font-size:10.5px;"><th></th>${head}</tr></thead><tbody>${body}</tbody></table></div>
+    <div style="font-size:10.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">"Left" = the lowest money left in a normal month over the next 3 years, after every SIP. The rest of the goal is paid from your other investments on the date. Pick the cell that suits you, then set the goal's share and the ${D.inc ? escapeHtml(D.inc.inv.name) + ' SIP' : 'SIP'} to match.</div>
+  </div>`;
+}
+
 function _dcBuildDetail(d) {
-  if (d.params && d.params.purchaseKind === 'invest') { let mx = null; try { const r = _dcInvestCapacity(d.params, d.appetite || 'comfortable', d.params.month); mx = r && !r.error ? (r.max || 0) : null; } catch (e) {} return _dcTwoNumbersCard(d, mx, 'the largest SIP that passes every money check', '/mo') + _dcBuildInvestDetail(d) + _dcSenseCard(d) + _dcFutureCard(d); }
+  if (d.params && d.params.purchaseKind === 'invest') { let mx = null; try { const r = _dcInvestCapacity(d.params, d.appetite || 'comfortable', d.params.month); mx = r && !r.error ? (r.max || 0) : null; } catch (e) {} return _dcTwoNumbersCard(d, mx, 'the largest SIP that passes every money check', '/mo') + (d.params.goalId ? _goalAllocCard(d) : '') + _dcBuildInvestDetail(d) + _dcSenseCard(d) + _dcFutureCard(d); }
   if (d.params && (d.params.purchaseKind === 'monthly' || d.params.purchaseKind === 'oneoff')) { let mx = null; try { const r = _dcCostCapacity(d.params, d.appetite || 'comfortable'); mx = r && !r.error ? (r.none ? 0 : r.max) : null; } catch (e) {} return _dcTwoNumbersCard(d, mx, 'the most that passes every money check', d.params.purchaseKind === 'monthly' ? '/mo' : '') + _dcBuildCostDetail(d) + _dcSenseCard(d) + _dcFutureCard(d); }
   const p = d.params || {};
   const kind = DECISION_KINDS[p.purchaseKind] || DECISION_KINDS.other;
@@ -14640,6 +14816,7 @@ function renderScenarios() {
         if (linkedQ.length) state.decisions = state.decisions.filter(d => !linkedQ.includes(d));
         const wasCommitted = !!sc.committed;
         if (wasCommitted) _removeCommittedArtifacts(sc);
+        if (sc.type === 'goal') _goalRemovePot(sc);
         // Remove from preview set if present
         if ((state._previewScenarioIds || []).includes(id)) {
           state._previewScenarioIds = state._previewScenarioIds.filter(x => x !== id);
@@ -14772,6 +14949,7 @@ function wireScenariosUI() {
         }
       });
     }
+    if (target && target.type === 'goal') _goalEnsurePot(target);
     if (target && target.type === 'revise' && target.params) {
       // An untouched default equals what the projection already has and grows the same way, so it
       // changes nothing: drop it rather than store a row that only looks like a decision.
