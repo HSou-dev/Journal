@@ -2011,6 +2011,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
       </div>
 
       <div class="card-head" style="margin:6px 0 10px;">Questions <span id="dcUpdating" style="display:none;font-size:11px;font-weight:400;color:var(--ink-muted);font-style:italic;margin-left:8px;">Updating answers…</span></div>
+      <div id="dcRiskAll" style="margin:-4px 0 10px;"></div>
       <div id="dcList" style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;"></div>
       <div style="margin-bottom:20px;display:flex;gap:8px;flex-wrap:wrap;"><button class="btn" id="dcAdd">+ Ask a new question</button><button class="btn ghost" id="dcLoanCalc">Loan calculator</button></div>
 
@@ -2416,7 +2417,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.46';
+const APP_VERSION = '2026.12.03.47';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -3860,22 +3861,26 @@ function computeScenarioEffects(scenarios, monthsMeta, n, salaryGrowth, expenseG
       // month, is paid that month OUT OF YOUR INVESTMENTS (the main loop takes it from every
       // investment in proportion to its size; cash covers only what the pool cannot).
       const q = sc.params || {}, gi = q.month ? findIdx(q.month) : -1, amt = Math.max(0, Number(q.target) || 0);
-      if (gi >= 0 && amt > 0) {
+      // v2026.12.03.47: the saving (SIP / lump sums into the pot) runs from its start whatever the
+      // projection's length; only the payout needs the goal month to be inside it.
+      const beyond = gi < 0 && q.month && n > 0 && q.month > isos[n - 1];
+      const gEnd = gi >= 0 ? gi : (beyond ? n : -1);
+      if (gEnd >= 0 && amt > 0) {
         const [ny, nm] = _nowYMkey().split('-').map(Number), [gy, gm] = q.month.split('-').map(Number);
         const yrsTo = Math.max(0, ((gy * 12 + gm) - (ny * 12 + nm)) / 12);
         const infl = (q.inflation !== undefined && q.inflation !== '' && isFinite(Number(q.inflation))) ? Number(q.inflation) : (Number(expenseGrowth) || 0.06);
         const cost = amt * Math.pow(1 + infl, yrsTo);
-        const row = new Array(n).fill(0); row[gi] = cost; expenseDelta[gi] += cost; goalPulls[gi] += cost;
+        const row = new Array(n).fill(0); if (gi >= 0) { row[gi] = cost; expenseDelta[gi] += cost; goalPulls[gi] += cost; }
         const pot = (state.investments || []).find(v => v && v.id === 'goalpot_' + sc.id);
         if (pot) {
           const key = pot.id + '_' + pot.name, c = _goalCalc(q), g = Math.max(0, Number(q.stepUp) || 0);
           if (c.mode !== 'lump' && c.sip > 0) { invSips[key] = invSips[key] || new Array(n).fill(0); const s0 = findIdx(q.startMonth || shiftMonth(_nowYMkey(), 1));
-            if (s0 >= 0) for (let i = s0; i < gi; i++) invSips[key][i] += c.sip * Math.pow(1 + g, Math.floor((i - s0) / 12)); }
+            if (s0 >= 0) for (let i = s0; i < gEnd; i++) invSips[key][i] += c.sip * Math.pow(1 + g, Math.floor((i - s0) / 12)); }
           if (c.mode !== 'sip' && c.lump > 0) { invLumps[key] = invLumps[key] || new Array(n).fill(0); const l0 = findIdx(q.lumpMonth || q.startMonth || shiftMonth(_nowYMkey(), 1));
-            if (l0 >= 0) for (let i = l0; i < gi; i += 12) { invLumps[key][i] += c.lump; if (q.lumpYearly !== 'yes') break; } }
-          goalPotKey[gi] = key;
+            if (l0 >= 0) for (let i = l0; i < gEnd; i += 12) { invLumps[key][i] += c.lump; if (q.lumpYearly !== 'yes') break; } }
+          if (gi >= 0) goalPotKey[gi] = key;
         }
-        scRows.push({ label: (q.label || sc.name || 'Goal') + ' (paid from investments)', kind: 'expense', values: row, lump: true, goal: true });
+        if (gi >= 0) scRows.push({ label: (q.label || sc.name || 'Goal') + ' (paid from investments)', kind: 'expense', values: row, lump: true, goal: true });
       }
     } else if (sc.type === 'invmove') {
       // Invest a lump sum, or withdraw (v2026.12.03.40): a one-month change to the investment's
@@ -12689,12 +12694,49 @@ function _dcLiquidNames() {
 function _dcInvestInstrument(p) {
   return (state.investments || []).find(v => v && v.id !== 'savings' && v.id === p.instrumentId) || null;
 }
+// ---- How far to check (v2026.12.03.47) ----
+// Your plan only changes shape at events (a scenario starting, a child's cost moving to the next age
+// band, a custom cost starting or ending, a plan change, a goal's saving starting, a one-off). Between
+// them everything grows smoothly, so the worst month comes soon after an event. Check from the
+// start to 12 months after the last event (at least 12 months), never past retirement or the plan.
+function _dcEventWindowEnd(startIso, scen) {
+  const ev = [];
+  const add = m => { if (m && typeof m === 'string' && m > startIso) ev.push(m); };
+  (scen || []).forEach(sc => { const q = (sc && sc.params) || {};
+    if (sc.type === 'house') add(q.month);
+    else if (sc.type === 'kid') { add(q.startMonth); (q.ageBands || []).forEach(b => { if (q.startMonth && Number(b.maxAge) > 0) add(shiftMonth(q.startMonth, Math.round(Number(b.maxAge) * 12))); }); }
+    else if (sc.type === 'custom') { add(q.monthlyExpenseStart); add(q.monthlyExpenseEnd); add(q.monthlyIncomeStart); add(q.monthlyIncomeEnd); (q.expenseOneOffs || []).forEach(o => add(o.month)); (q.incomeOneOffs || []).forEach(o => add(o.month)); }
+    else if (sc.type === 'revise') (q.changes || []).forEach(c => { add(c.from); add(c.month); });
+    else if (sc.type === 'monthlycost') { add(q.startMonth || q.month); add(q.endMonth); }
+    else if (sc.type === 'sabbatical') { add(q.startMonth); if (q.startMonth) add(shiftMonth(q.startMonth, Number(q.months) || 0)); }
+    else if (sc.type === 'goal') { add(q.startMonth); if (q.fundMode && q.fundMode !== 'sip') add(q.lumpMonth); }
+    else if (sc.type === 'invmove') add(q.month);
+  });
+  (state.expenseOneOffs || []).forEach(o => add(o.month));
+  let end = ev.length ? shiftMonth(ev.sort().pop(), 12) : shiftMonth(startIso, 11);
+  if (end < shiftMonth(startIso, 11)) end = shiftMonth(startIso, 11);
+  const cap = _dcCheckCap();
+  return end > cap ? cap : end;
+}
+function _dcCheckCap() {
+  const r = _defaultRetire(); let cap = (typeof getHorizonEnd === 'function' ? getHorizonEnd() : state.horizonEnd) || shiftMonth(_nowYMkey(), 30 * 12);
+  if (r && r.p1StopISO && r.p1StopISO < cap) cap = r.p1StopISO;
+  return cap;
+}
 function _dcInvestProbe(p, A, startIso, amount, backdrop) {
-  const endIso = shiftMonth(startIso, DC_INVEST_WINDOW - 1);
   const scen = (backdrop || _dcBackdrop(p.linkScenarioId)).slice();
   if (amount != null) scen.push({ id:'__dcinv__', type:'revise', name:'SIP being tested', enabled:true,
     params:{ changes:[{ target:'invest', id:p.instrumentId, from:startIso, newAmount:amount }] } });
-  const proj = runProjection({ horizonEnd: endIso, scenarios: scen });
+  // check until the worst can have happened; extend 2 years at a time while the margin still shrinks
+  let endIso = _dcEventWindowEnd(startIso, scen), proj;
+  for (let ext = 0; ext < 6; ext++) {
+    proj = runProjection({ horizonEnd: endIso, scenarios: scen });
+    const n0 = proj.isos.length, L0 = _dcOneOffSeries(proj), cap = _dcCheckCap();
+    if (n0 < 25 || endIso >= cap) break;
+    const avg = (a, b) => { let t = 0; for (let i = a; i < b; i++) t += _dcLeftOverAt(proj, i, L0); return t / Math.max(1, b - a); };
+    if (avg(n0 - 12, n0) >= avg(n0 - 24, n0 - 12)) break;   // margin no longer shrinking: the worst is behind us
+    const next = shiftMonth(endIso, 24); endIso = next > cap ? cap : next;
+  }
   const i0 = proj.isos.indexOf(startIso);
   if (i0 < 0) return null;
   const lumps = _dcOneOffSeries(proj);
@@ -12709,6 +12751,7 @@ function _dcInvestProbe(p, A, startIso, amount, backdrop) {
     const cash = liquid[i] || 0;
     const floor = A.floorMonths * outflow;
     if (left - A.minBuffer < w.buffer.slack) w.buffer = { slack:left - A.minBuffer, iso:proj.isos[i], label:proj.labels[i], left, contrib:_dcContribAt(proj, i), need:A.minBuffer };
+    if (!w.firstFail && (left < A.minBuffer || cash < floor)) w.firstFail = { iso: proj.isos[i], test: left < A.minBuffer ? 'money left over' : 'emergency cover', short: left < A.minBuffer ? A.minBuffer - left : floor - cash };
     if (cash - floor < w.cover.slack) w.cover = { slack:cash - floor, iso:proj.isos[i], label:proj.labels[i], cash, cashOnly:cash - (liqInv[i] || 0), liquidInv:liqInv[i] || 0, floor, outflow, lump };
   }
   return { ok: w.buffer.slack >= 0 && w.cover.slack >= 0, worst:w, sipAtStart: k && proj.contribPerMonth[k] ? (proj.contribPerMonth[k][i0] || 0) : 0, income: proj.totalIncome[i0] || 0, label: proj.labels[i0] };
@@ -13952,7 +13995,7 @@ function openDecisionEditor(id) {
   _dcEditingId = id || null;
   if (!_dcDraft || _dcDraft.id !== (existing ? existing.id : _dcDraft && _dcDraft.id)) {
     _dcDraft = existing ? JSON.parse(JSON.stringify(existing))
-                        : { id:'dc_' + Date.now().toString(36), name:'', appetite:'comfortable', params:_dcDefaults('car') };
+                        : { id:'dc_' + Date.now().toString(36), name:'', appetite:_dcHouseAppetite(), params:_dcDefaults('car') };
   }
   _dcPaintEditor();
   openScModal('dcEditModal');
@@ -14039,7 +14082,7 @@ function _dcPaintEditor() {
     const k = b.dataset.dck; const keepMonth = _dcDraft.params.month;
     _dcDraft.params = _dcDefaults(k); _dcDraft.params.month = keepMonth; _dcPaintEditor();
   }));
-  F.querySelectorAll('[data-dca]').forEach(b => b.addEventListener('click', () => { _dcDraft.appetite = b.dataset.dca; _dcPaintEditor(); }));
+  F.querySelectorAll('[data-dca]').forEach(b => b.addEventListener('click', () => { _dcDraft.appetite = b.dataset.dca; _dcDraft.appetiteOwn = b.dataset.dca !== _dcHouseAppetite(); _dcPaintEditor(); }));
   F.querySelectorAll('[data-dcf]').forEach(el => el.addEventListener('input', () => { _dcDraft[el.dataset.dcf] = el.value; }));
   F.querySelectorAll('[data-dcp-text]').forEach(el => el.addEventListener('input', () => { _dcDraft.params[el.dataset.dcpText] = el.value; if (!_dcDraft.name) {} }));
   F.querySelectorAll('[data-dcp="preset"]').forEach(el => el.addEventListener('change', () => {
@@ -14086,7 +14129,47 @@ function renderDecisions() {
   _dcMemo.active = true;
   try { _renderDecisionsInner(); } finally { _dcMemo.active = false; }
 }
+// Your figure, workable or not (v2026.12.03.47): green ✓, or red ✗ with the first failing month.
+const _dcMon = iso => { if (!iso) return ''; const [y, m] = iso.split('-'); return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][Number(m) - 1] + ' ' + y.slice(2); };
+function _dcVerdictBadge(d) {
+  const p = d.params || {}, A = DECISION_APPETITES[d.appetite || 'comfortable'] || DECISION_APPETITES.comfortable;
+  const yes = (t) => ({ t: t + ' ✓ workable', c: 'var(--accent-bright)' }), no = (t, iso) => ({ t: t + ' ✗' + (iso ? ' from ' + _dcMon(iso) : ''), c: 'var(--red)' });
+  return _dcMemoGet('verdict|' + JSON.stringify(p) + '|' + (d.appetite || '') + '|' + (d.scenarioId || ''), () => {
+    if (_dcIsGoalLump(d)) { const mine = Number(p.lumpAmount) || 0; if (!(mine > 0)) return null; const c = _dcGoalLumpCheck(d, A, mine); return c ? (c.ok ? yes(_dcMs(mine) + (p.goalMode === 'lumpYearly' ? '/yr' : '')) : no(_dcMs(mine) + (p.goalMode === 'lumpYearly' ? '/yr' : ''), c.worst && c.worst.iso)) : null; }
+    if (p.purchaseKind === 'invest') { const mine = Number(p.customAmount) || 0; if (!(mine > 0)) return null; const r = _dcInvestProbe(p, A, p.month, mine); if (!r) return null;
+      return r.ok ? yes(_dcMs(mine) + '/mo') : no(_dcMs(mine) + '/mo', r.worst && r.worst.firstFail && r.worst.firstFail.iso); }
+    if (p.purchaseKind === 'monthly' || p.purchaseKind === 'oneoff') { const mine = Number(p.amount) || 0; if (!(mine > 0) || typeof _dcCostProbe !== 'function') return null; const r = _dcCostProbe(p, A, mine); if (!r) return null;
+      return r.ok ? yes(_dcMs(mine) + (p.purchaseKind === 'monthly' ? '/mo' : '')) : no(_dcMs(mine) + (p.purchaseKind === 'monthly' ? '/mo' : ''), r.worst && ((r.worst.buffer && r.worst.buffer.slack < 0 && r.worst.buffer.iso) || (r.worst.cover && r.worst.cover.iso))); }
+    _dcSyncFromScenario(d); const ev = evaluateDecisionAt(d, d.appetite || 'comfortable', p.month); if (!ev) return null;
+    if (ev.ok) return yes(_dcMs(Number(p.cost) || 0));
+    const f = Object.values(ev.worst).filter(w => !w.pass).map(w => w.iso).sort()[0];
+    return { t: _dcMs(Number(p.cost) || 0) + ' ✗ ' + _dcMon(f), c: 'var(--red)' };
+  });
+}
+// One risk level for all questions (v2026.12.03.47); a question can keep its own, clearly marked.
+function _dcHouseAppetite() {
+  if (!state.dcAppetite) {
+    const cnt = {}; (state.decisions || []).forEach(d => { cnt[d.appetite || 'comfortable'] = (cnt[d.appetite || 'comfortable'] || 0) + 1; });
+    const top = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0];
+    state.dcAppetite = top || 'balanced';
+    (state.decisions || []).forEach(d => { d.appetiteOwn = (d.appetite || 'comfortable') !== state.dcAppetite; });
+  }
+  return state.dcAppetite;
+}
+function _dcRenderRiskAll() {
+  const el = document.getElementById('dcRiskAll'); if (!el) return;
+  const h = _dcHouseAppetite();
+  el.innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12.5px;">Risk level for all questions:
+    <select data-dc-risk-all style="padding:4px 8px;font-size:12.5px;">${Object.keys(DECISION_APPETITES).map(k => `<option value="${k}" ${k === h ? 'selected' : ''}>${DECISION_APPETITES[k].name}</option>`).join('')}</select>
+    <span style="font-size:11px;color:var(--ink-muted);">A question set to its own level is marked "own".</span></div>`;
+  el.querySelector('[data-dc-risk-all]').addEventListener('change', e => {
+    state.dcAppetite = e.target.value;
+    (state.decisions || []).forEach(d => { if (!d.appetiteOwn) d.appetite = state.dcAppetite; });
+    scheduleSave(); renderDecisions();
+  });
+}
 function _renderDecisionsInner() {
+  _dcRenderRiskAll();
   if (!Array.isArray(state.decisions)) state.decisions = [];
 
   _dcRenderScenToggles();
@@ -14102,6 +14185,9 @@ function _renderDecisionsInner() {
   listEl.innerHTML = state.decisions.map(d => {
     const p = d.params || {}, k = DECISION_KINDS[p.purchaseKind] || DECISION_KINDS.other;
     let badge;
+    try { badge = _dcVerdictBadge(d); } catch (e) { badge = null; }
+    if (badge && d.appetiteOwn) badge = { t: badge.t + ' · ' + ((DECISION_APPETITES[d.appetite] || {}).name || d.appetite) + ' (own)', c: badge.c };
+    if (!badge) {
     if (p.purchaseKind === 'monthly' || p.purchaseKind === 'oneoff') {
       try {
         const r = _dcCostCapacity(p, d.appetite || 'comfortable');
@@ -14128,6 +14214,7 @@ function _renderDecisionsInner() {
                  : r.ok ? { t:'Workable', c:'var(--accent-bright)' }
                         : { t:'Not yet', c:'var(--red)' };
     } catch(e) { badge = { t:'—', c:'var(--ink-muted)' }; }
+    }
     const sel = _dcSelected === d.id;
     return `<div class="rc dc-row" style="border-left:3px solid ${badge.c};${sel?'box-shadow:0 0 0 2px var(--accent-glow);':''}">
       <div style="display:flex;align-items:flex-start;gap:8px;">
@@ -14524,15 +14611,15 @@ function _askAboutScenario(scId) {
       // background while testing, so its SIP is not counted twice.
       _goalEnsurePot(sc);
       const q = sc.params || {}, c = _goalCalc(q);
-      d = { id: 'dc_' + Math.random().toString(36).slice(2, 9), name: 'Fund: ' + (q.label || sc.name || 'goal'), appetite: 'comfortable',
+      d = { id: 'dc_' + Math.random().toString(36).slice(2, 9), name: 'Fund: ' + (q.label || sc.name || 'goal'), appetite: _dcHouseAppetite(),
             params: { purchaseKind: 'invest', instrumentId: 'goalpot_' + sc.id, month: q.startMonth || shiftMonth(_nowYMkey(), 1), customAmount: c.mode === 'lump' ? 0 : Math.round(c.sip), linkScenarioId: sc.id, goalId: sc.id,
                       goalMode: c.mode === 'lump' ? (q.lumpYearly === 'yes' ? 'lumpYearly' : 'lump') : c.mode, lumpAmount: Math.round(c.lump), lumpMonth: q.lumpMonth || shiftMonth(_nowYMkey(), 1) } };
     } else if (sc.type === 'house') {
-      d = { id: 'dc_' + Math.random().toString(36).slice(2, 9), name: sc.name || 'Purchase', appetite: 'comfortable', scenarioId: sc.id, params: {} };
+      d = { id: 'dc_' + Math.random().toString(36).slice(2, 9), name: sc.name || 'Purchase', appetite: _dcHouseAppetite(), scenarioId: sc.id, params: {} };
       _DC_PURCHASE_FIELDS.forEach(k => { if (sc.params && sc.params[k] !== undefined) d.params[k] = sc.params[k]; });
     } else {
       const ch = _scInvestChange(sc);
-      d = { id: 'dc_' + Math.random().toString(36).slice(2, 9), name: sc.name || 'SIP', appetite: 'comfortable', params: { purchaseKind: 'invest', instrumentId: ch.id, month: ch.from, customAmount: Number(ch.newAmount) || 0, linkScenarioId: sc.id } };
+      d = { id: 'dc_' + Math.random().toString(36).slice(2, 9), name: sc.name || 'SIP', appetite: _dcHouseAppetite(), params: { purchaseKind: 'invest', instrumentId: ch.id, month: ch.from, customAmount: Number(ch.newAmount) || 0, linkScenarioId: sc.id } };
     }
     state.decisions.push(d);
     scheduleSave();
