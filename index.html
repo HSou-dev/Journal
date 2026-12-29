@@ -2417,7 +2417,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.47';
+const APP_VERSION = '2026.12.03.48';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -6587,7 +6587,9 @@ function runProjection(overrides={}) {
   const bal = {}, contribSeries = {}, contribPerMonth = {};
   const goalFromPool = new Array(months.length).fill(0);   // how much of each month's goals the investments paid
   const lumpContrib = new Array(months.length).fill(0);
-  const goalFromPot = new Array(months.length).fill(0);    // how much of a goal its own pot paid    // one-off money into (+) or out of (-) investments: lump sums, withdrawals, goal payouts (v2026.12.03.41)
+  const goalFromPot = new Array(months.length).fill(0);    // how much of a goal its own pot paid
+  const plannedWithdrawals = new Array(months.length).fill(0); // money taken out of investments by 'Invest or withdraw' scenarios (v2026.12.03.48)
+  const plannedWithdrawalsByInv = {};                           // the same, per investment    // one-off money into (+) or out of (-) investments: lump sums, withdrawals, goal payouts (v2026.12.03.41)
   investments.forEach(inv => { const k = inv.id + '_' + inv.name; bal[k] = []; contribSeries[k] = []; contribPerMonth[k] = []; });
   const invPrev = {};
   investments.forEach(inv => { invPrev[inv.id + '_' + inv.name] = inv.balance; });
@@ -6660,6 +6662,7 @@ function runProjection(overrides={}) {
           const prevB = i > 0 ? ((bal[k] || [])[i - 1] || 0) : (Number(inv.balance) || 0);
           const applied = lump < 0 ? -Math.min(-lump, Math.max(0, prevB + contrib)) : lump;
           contrib += applied; lumpContrib[i] += applied;
+          if (applied < 0) { plannedWithdrawals[i] += -applied; (plannedWithdrawalsByInv[k] = plannedWithdrawalsByInv[k] || new Array(months.length).fill(0))[i] += -applied; }
         } }
       contribPerMonth[k].push(contrib);
       monthInvestContrib += contrib;
@@ -6805,7 +6808,7 @@ function runProjection(overrides={}) {
   const cumSurplus = []; let cs = 0;
   for (const s of surplus) { cs += s; cumSurplus.push(cs); }
 
-  return { months, labels:months.map(m=>m.label), isos:months.map(m=>m.iso), totalIncome, totalExpense, surplus, cumSurplus, emiMonthly, investments, bal, netWorth, contribSeries, contribPerMonth, accounts, accountBal, cashSeries, liabSeries, cashRate, salaryMul, expGrowthMul, p1Series, p2Series, oneOffIncSeries, expCategorySeries, oneOffExpSeries, cashContribSeries, growContrib, redemptionInflow, invTimeline, goalFromPool, goalFromPot, lumpContrib, goalPulls: scEffects.goalPulls, scAssetSeries, scLiabSeries, emiDebtSeries, emiDebtByLoan, plannedIncomeOcc, plannedExpenseOcc, scenarioBreakdowns: scEffects.breakdowns, reviseBase: reviseCtx };
+  return { months, labels:months.map(m=>m.label), isos:months.map(m=>m.iso), totalIncome, totalExpense, surplus, cumSurplus, emiMonthly, investments, bal, netWorth, contribSeries, contribPerMonth, accounts, accountBal, cashSeries, liabSeries, cashRate, salaryMul, expGrowthMul, p1Series, p2Series, oneOffIncSeries, expCategorySeries, oneOffExpSeries, cashContribSeries, growContrib, redemptionInflow, invTimeline, goalFromPool, goalFromPot, lumpContrib, plannedWithdrawals, plannedWithdrawalsByInv, goalPulls: scEffects.goalPulls, scAssetSeries, scLiabSeries, emiDebtSeries, emiDebtByLoan, plannedIncomeOcc, plannedExpenseOcc, scenarioBreakdowns: scEffects.breakdowns, reviseBase: reviseCtx };
 }
 
 // ---- PATCH: Fix runProjection for correct increment logic, cash balance, and opening balances ----
@@ -9747,6 +9750,10 @@ function renderBudget() {
       if (!tx.date || tx.date.slice(0, 7) !== ym) return;
       total += Number(tx.amount) || 0;
     });
+    // planned withdrawals (scenarios) show here too, in the month they reach your cash (v2026.12.03.48)
+    const planned = ((p.plannedWithdrawals || [])[sliceFrom + i]) || 0;
+    if (planned > 0.5) redemptionsRow.hasPlanned = true;
+    total += planned;
     redemptionsRow.numeric[i] = total;
     redemptionsRow.display[i] = fmtMoney(total);
   }
@@ -9909,7 +9916,7 @@ function renderBudget() {
 
   // Add Redemptions row to inflows (computed earlier, already folded into totalIncome).
   if (redemptionsRow.numeric.some(v => v > 0)) {
-    incomeRows.push({ label: 'Redemptions', overlay: redemptionsRow });
+    incomeRows.push({ label: redemptionsRow.hasPlanned ? 'Redemptions (incl. planned)' : 'Redemptions', overlay: redemptionsRow });
   }
 
   // ---- Scenario breakdown rows (only when scenarios are active) ----
@@ -10356,7 +10363,9 @@ function renderBudget() {
   const contribRows = [];
   p.investments.forEach(inv => {
     const k = inv.id + '_' + inv.name;
-    const slice = (p.contribPerMonth[k] || []).slice(sliceFrom, sliceTo);
+    // money going IN only: planned withdrawals have their own place in Redemptions (v2026.12.03.48)
+    const _wd = ((p.plannedWithdrawalsByInv || {})[k] || []).slice(sliceFrom, sliceTo);
+    const slice = (p.contribPerMonth[k] || []).slice(sliceFrom, sliceTo).map((v, i) => v + (_wd[i] || 0));
     // Check if any actual contributions exist in the visible window for this investment
     let hasActuals = false;
     for (let i = 0; i < isos.length && !hasActuals; i++) {
