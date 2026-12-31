@@ -1750,6 +1750,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
         <div class="subsection-desc">A monthly target you intend to move into your Savings account at the start of each month — like a self-imposed forced-saving rule. We track this against actual transfers logged in the journal. The leftover (after expenses + investments + this transfer) is shown separately as Unplanned overflow.</div>
         <div class="form-grid">
           <div class="field"><label>Planned to savings each month</label><div class="inline-prefix" data-prefix="₹"><input type="number" id="plannedSavingsTransfer" min="0" step="any" placeholder="0" /></div></div>
+          <div class="field" style="grid-column:1 / -1;"><label>Essential for your emergency fund <span class="opt">what you could not cut in a crisis</span></label><div id="essCatsBox" style="display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12.5px;"></div></div>
           <div class="field"><label>Inflation <span class="opt">yearly increase in these expenses</span></label><div style="display:flex;gap:6px;align-items:center;"><input type="number" id="budInflPct" min="0" max="50" step="0.25" style="width:90px;" /><span>% a year, set each</span><select id="budInflMonth"></select><span style="font-size:11px;color:var(--ink-muted);">(applies from the month after)</span></div></div>
         </div>
       </div>
@@ -1986,6 +1987,7 @@ tr:hover td { background: rgba(255,255,255,0.01); }
       <div class="callout">The projection assumes contributions continue at the pace you entered, and each asset earns its rate <strong>compounded monthly</strong>. Adjust rates in <strong>Edit balances</strong> (each investment's return and step-up, inflation in Budget).</div>
       <div class="grid-4" style="margin-bottom:16px;" id="nwKpis"></div>
       <div id="nwInsights" style="margin-bottom:16px;"></div>
+      <div id="nwEmergency" style="margin-bottom:16px;"></div>
       <div class="grid-main" style="margin-bottom:16px;">
         <div class="card"><div class="card-head">Net Worth Over Time</div><div class="chart-wrap"><canvas id="nwLine"></canvas></div></div>
         <div class="card"><div class="card-head">Composition on Chosen Date</div><div class="chart-wrap"><canvas id="nwDonut"></canvas></div></div>
@@ -2417,7 +2419,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.49';
+const APP_VERSION = '2026.12.03.50';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -3331,7 +3333,8 @@ function saveStep(step) {
       state.plannedSavingsTransfer = Number((document.getElementById('plannedSavingsTransfer')||{}).value) || 0;
       { const ip = document.getElementById('budInflPct'), im = document.getElementById('budInflMonth');
         if (ip && ip.value !== '' && isFinite(Number(ip.value))) state.expenseGrowthRate = Math.max(0, Number(ip.value)) / 100;
-        if (im && im.value) state.expenseBumpMonth = Number(im.value) || 4; }
+        if (im && im.value) state.expenseBumpMonth = Number(im.value) || 4;
+        const eb = document.getElementById('essCatsBox'); if (eb) { state.essentialCats = state.essentialCats || {}; eb.querySelectorAll('[data-ess-cat]').forEach(x => { state.essentialCats[x.dataset.essCat] = !!x.checked; }); } }
       // Planned one-offs are edited in the one Planned one-offs list (step 4), not here.
       break;
     case 4: state.emis = readEMIs(); break;
@@ -5485,6 +5488,7 @@ function initWizard() {
     if ($id('budInflPct')) $id('budInflPct').value = ((state.expenseGrowthRate ?? 0.06) * 100).toFixed(2);
     if ($id('budInflMonth')) $id('budInflMonth').value = String(state.expenseBumpMonth ?? 4);
     if ($id('acctCashRate')) $id('acctCashRate').value = ((Number(state.cashRate) || 0.04) * 100).toFixed(2);
+    if ($id('essCatsBox')) $id('essCatsBox').innerHTML = getExpenseCats().map(c => `<label style="display:flex;gap:5px;align-items:center;"><input type="checkbox" data-ess-cat="${escapeHtml(c.key)}" ${_catEssential(c.key, c.label) ? 'checked' : ''} /> ${escapeHtml(c.label)}</label>`).join('');
     if ($id('p1RetAgeE')) $id('p1RetAgeE').value = state.p1RetireAge ?? 60;
     if ($id('p2RetAgeE')) $id('p2RetAgeE').value = state.p2RetireAge ?? 60;
     if ($id('p2RetAgeField')) $id('p2RetAgeField').style.display = state.mode === 'partner' ? '' : 'none'; }
@@ -11027,7 +11031,7 @@ function _nwInsights(p, idx) {
   const cover = inv / sp;
   // Emergency cover: reachable cash against a normal month's spending, EMIs included (they are
   // still due in an emergency), one-off costs left out.
-  const liq = _dcLiquidSeries(p)[idx], emerg = liq / Math.max(1, ((p.totalExpense || [])[idx] || 0) - (_lumps[idx] || 0));
+  const liq = _dcLiquidSeries(p)[idx], emerg = liq / Math.max(1, _essentialAt(p, idx, _lumps));   // months of essential spending (v2026.12.03.50)
   // financial independence: first month investable >= 30x yearly spending
   const fiIdx = _fiIndex(p, _live);
   const fiAge = fiIdx >= 0 && (a1 || _dobOf(1)) ? _ageAtMonth(1, p.isos[fiIdx]) : null;
@@ -11052,7 +11056,29 @@ function _nwInsights(p, idx) {
   else { const g2 = gapMonthly(); verdict = `<strong>Behind, but fixable.</strong> ${fiAge != null ? `On your current path independence comes around age ${fiAge}, ${fiAge - retireAge} years after your planned retirement at ${retireAge}.` : `Your current path does not reach independence by age ${endAge || 'the end of your plan'}.`}${g2 ? ` Saving about ${fmtMoney(g2, true)} more a month from now (at 8% a year) would bring it to ${retireAge}.` : ''}`; tone = 'warn'; }
   return { iso, pv, nw: nw[idx], age1, age2, kids, loans, inv, sp, cover, emerg, fiIdx, fiAge, retireAge, want, verdict, tone, yrs, retireOn: !!ret, lastAge, endAge, wealth: _wealthPosition(p, idx) };
 }
+// Emergency fund block (v2026.12.03.50): 6 months of essential spending; held = cash after card dues +
+// liquid investments, for the month you are viewing.
+function _renderNwEmergency(p, idx) {
+  const host = document.getElementById('nwEmergency'); if (!host) return;
+  if (!p || idx == null || idx < 0) { host.innerHTML = ''; return; }
+  const L = _dcOneOffSeries(p), ess = _essentialAt(p, idx, L), target = 6 * ess;
+  const liq = _dcLiquidSeries(p)[idx] || 0, liqInv = (_dcLiquidInvSeries(p) || [])[idx] || 0, cash = liq - liqInv;
+  const gap = liq - target, months = ess > 0 ? liq / ess : 0, ok = gap >= 0;
+  const cats = getExpenseCats(), ess_ = cats.filter(c => _catEssential(c.key, c.label)).map(c => c.label), non_ = cats.filter(c => !_catEssential(c.key, c.label)).map(c => c.label);
+  const row = (l, v, b) => `<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px solid var(--line);font-size:12.5px;${b ? 'font-weight:600;' : ''}"><span>${l}</span><span>${v}</span></div>`;
+  host.innerHTML = `<div class="card" data-nw-emergency style="border-left:3px solid ${ok ? 'var(--accent-bright)' : 'var(--red)'};">
+    <div class="card-head">Emergency fund · ${escapeHtml(p.isos[idx])}</div>
+    ${row('Essential spending a month', fmtMoney(Math.round(ess)))}
+    ${row('Target: 6 months of essentials', fmtMoney(Math.round(target)))}
+    ${row('Held: cash after card dues + liquid investments', fmtMoney(Math.round(liq)))}
+    <div style="font-size:11px;color:var(--ink-muted);padding:0 0 4px;">cash ${fmtMoney(Math.round(cash), true)} · liquid investments ${fmtMoney(Math.round(liqInv), true)}</div>
+    ${row(ok ? '✓ ' + months.toFixed(1) + ' months held · ahead by' : '✗ ' + months.toFixed(1) + ' months held · behind by', `<span style="color:${ok ? 'var(--accent-bright)' : 'var(--red)'};">${fmtMoney(Math.round(Math.abs(gap)))}</span>`, true)}
+    ${!ok ? `<div style="font-size:12px;margin-top:6px;">Putting aside about <strong>${fmtMoney(Math.ceil(-gap / 6 / 500) * 500)}</strong> a month for 6 months would close the gap.</div>` : ''}
+    <div style="font-size:10.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">Essential: ${escapeHtml(ess_.join(', ') || 'none')}. Not essential: ${escapeHtml(non_.join(', ') || 'none')}. Change these in Edit balances → Budget; custom scenario costs can be marked too.</div>
+  </div>`;
+}
 function _renderNwInsights(p, idx, valDate) {
+  try { _renderNwEmergency(p, idx); } catch (e) { /* never block the page */ }
   const host = document.getElementById('nwInsights'); if (!host) return;
   const I = _nwInsights(p, idx);
   if (!I) { host.innerHTML = ''; return; }
@@ -11069,7 +11095,7 @@ function _renderNwInsights(p, idx, valDate) {
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;">
       ${stat('In today\'s money', fmtMoney(I.pv, true), `${fmtMoney(I.nw, true)} then, at ${((Number(state.expenseGrowthRate) || 0.06) * 100).toFixed(1)}% inflation`)}
       ${stat('Years of living costs covered', I.cover.toFixed(1) + ' yrs', 'investments + cash − debts (home left out), against living costs without loan EMIs')}
-      ${stat('Emergency cover', I.emerg.toFixed(1) + ' months', 'cash after card dues + liquid investments, against a normal month (EMIs in, one-off costs out)')}
+      ${stat('Emergency cover', I.emerg.toFixed(1) + ' months', 'cash after card dues + liquid investments, against a month of essential spending (EMIs in, one-off costs out)')}
       ${stat('Financial independence', I.fiAge ? 'around age ' + I.fiAge : (I.fiIdx >= 0 ? escapeHtml(p.isos[I.fiIdx]) : 'after ' + escapeHtml(p.isos[p.isos.length - 1]) + ' (your plan ends then)'), `target: by ${I.retireAge} · ${Math.min(100, Math.round(I.cover / FI_MULTIPLE * 100))}% of ${FI_MULTIPLE}× living costs by then`)}
       ${I.wealth && I.wealth.par != null ? stat('Wealth position', I.wealth.par.toFixed(2) + '× par', `${_dcM(I.wealth.nw)} vs ${_dcM(I.wealth.bench)} benchmark (${I.wealth.mult.toFixed(1)}× a year's ${I.wealth.usingGross ? 'gross' : 'take-home'} at age ${I.wealth.age})`) : ''}
       ${stat('Money lasts until', !I.retireOn ? 'retirement off' : (I.lastAge != null ? 'age ' + I.lastAge : (I.endAge ? 'beyond age ' + I.endAge : 'beyond your plan')), !I.retireOn ? 'turn retirement on in Retirement' : (I.lastAge != null ? 'salaries stop at retirement; savings run out then' : 'salaries stop at retirement; savings still last at the end of your plan'))}
@@ -11939,6 +11965,7 @@ function renderScenarioFields(sc) {
       <div class="grid-2" style="gap:10px;">
         <div class="field"><label>Start month <span class="opt">optional</span></label><input type="month" data-sc-param="monthlyExpenseStart" value="${p.monthlyExpenseStart||''}" /></div>
         <div class="field"><label>Monthly amount</label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-sc-param="monthlyExpenseAmount" min="0" step="any" value="${p.monthlyExpenseAmount||0}" /></div></div>
+        <div class="field"><label>Essential? <span class="opt">counts in your emergency fund</span></label><select data-sc-param="monthlyEssential"><option value="yes" ${(p.monthlyEssential || 'yes') !== 'no' ? 'selected' : ''}>Yes, essential</option><option value="no" ${p.monthlyEssential === 'no' ? 'selected' : ''}>No, could be cut</option></select></div>
       </div>
       <div style="font-family:'Fraunces',serif;font-style:italic;color:var(--gold-bright);font-size:14px;margin:14px 0 6px;">Recurring income bump <span style="color:var(--ink-muted);font-size:11px;font-style:italic;">— e.g. raise, rental · grows at salary rate</span></div>
       <div class="grid-2" style="gap:10px;">
@@ -12756,7 +12783,7 @@ function _dcInvestProbe(p, A, startIso, amount, backdrop) {
   for (let i = i0; i < proj.isos.length; i++) {
     const lump = lumps[i] || 0;
     const left = _dcLeftOverAt(proj, i, lumps);
-    const outflow = Math.max(0, (proj.totalExpense[i] || 0) - lump);
+    const outflow = _essentialAt(proj, i, lumps);   // emergency cover: essentials only (v2026.12.03.50)
     const cash = liquid[i] || 0;
     const floor = A.floorMonths * outflow;
     if (left - A.minBuffer < w.buffer.slack) w.buffer = { slack:left - A.minBuffer, iso:proj.isos[i], label:proj.labels[i], left, contrib:_dcContribAt(proj, i), need:A.minBuffer };
@@ -12784,7 +12811,7 @@ function _dcCostProbe(p, A, amount, backdrop) {
   const lumps = _dcOneOffSeries(proj), liquid = _dcLiquidSeries(proj), liqInv = _dcLiquidInvSeries(proj);
   const w = { buffer: { slack: Infinity }, cover: { slack: Infinity } };
   for (let i = i0; i < proj.isos.length; i++) {
-    const lump = lumps[i] || 0, left = _dcLeftOverAt(proj, i, lumps), outflow = Math.max(0, (proj.totalExpense[i] || 0) - lump);
+    const lump = lumps[i] || 0, left = _dcLeftOverAt(proj, i, lumps), outflow = _essentialAt(proj, i, lumps);   // essentials only
     const cash = liquid[i] || 0, floor = A.floorMonths * outflow;
     if (left - A.minBuffer < w.buffer.slack) w.buffer = { slack: left - A.minBuffer, iso: proj.isos[i], label: proj.labels[i], left, contrib: _dcContribAt(proj, i), need: A.minBuffer };
     if (cash - floor < w.cover.slack) w.cover = { slack: cash - floor, iso: proj.isos[i], label: proj.labels[i], cash, cashOnly: cash - (liqInv[i] || 0), liquidInv: liqInv[i] || 0, floor, outflow, lump };
@@ -13526,6 +13553,28 @@ function _dcLeftOverAt(proj, i, lumps) {
 // THE "cash cover" for every decision is _dcLiquidSeries: the Savings chain plus investments the
 // user has marked liquid. One definition; the SIP decision no longer keeps its own.
 
+// ---- Essential spending (v2026.12.03.50) ----
+// What you could not cut in a crisis: normal spending (one-offs left out) minus budget categories you
+// have not marked essential (defaults by name: rent, food, utilities, medical, family support,
+// insurance, education, transport, EMIs are essential; dining, shopping, subscriptions,
+// miscellaneous, travel are not), minus custom scenario costs marked not essential and plan changes
+// to non-essential categories. Emergency cover (decisions, Net Worth) is measured against this.
+const _ESS_YES = /rent|mainten|food|grocer|utilit|medic|health|family|support|insur|educat|school|fee|child|baby|emi|loan|transport|fuel|commut|electric|water|gas|internet|phone/i;
+const _ESS_NO = /dining|entertain|shopping|personal|subscri|misc|travel|holiday|leisure|gift/i;
+function _catEssential(key, label) {
+  const m = state.essentialCats || {}; if (m[key] !== undefined) return !!m[key];
+  const t = (label || '') + ' ' + (key || ''); return _ESS_YES.test(t) && !_ESS_NO.test(label || '');
+}
+function _essentialAt(proj, i, lumps) {
+  const normal = Math.max(0, ((proj.totalExpense || [])[i] || 0) - ((lumps || [])[i] || 0));
+  let nonEss = 0; const cats = getExpenseCats(), nonLabels = [];
+  cats.forEach(c => { if (!_catEssential(c.key, c.label)) { nonEss += (((proj.expCategorySeries || {})[c.key] || [])[i] || 0); nonLabels.push(c.label); } });
+  (proj.scenarioBreakdowns || []).forEach(b => { const sc = (state.scenarios || []).find(x => x.id === b.scenarioId);
+    (b.rows || []).forEach(r => { if (r.kind !== 'expense' || r.lump || !r.values) return; const v = r.values[i] || 0; if (!v) return;
+      if (sc && sc.type === 'custom' && (r.recurring || /monthly|recurring/i.test(r.label || '')) && (sc.params || {}).monthlyEssential === 'no') nonEss += v;
+      else if (sc && sc.type === 'revise' && nonLabels.some(l => (r.label || '').indexOf(l) >= 0)) nonEss += v; }); });
+  return Math.max(0, normal - nonEss);
+}
 function _dcLiquidSeries(proj) {
   const n = proj.isos.length;
   const out = new Array(n).fill(0);
@@ -13668,8 +13717,9 @@ function _evaluateDecisionAtRaw(dec, appetiteKey, monthIso) {
     // and other purchase loans) are tested at the higher rate for this risk level.
     const runI = _dcRunAt(withD, i), emiS = _dcFloatEmi, otherUp = (_dcFloatOther[i] || 0);
     const preEmi  = surplus + emi + runI;
-    const outflow = Math.max(0, (withD.totalExpense[i] || 0) - lump);
-    const floor   = A.floorMonths * outflow;
+    const outflow = Math.max(0, (withD.totalExpense[i] || 0) - lump);   // normal spending (down-payment check)
+    const essI    = _essentialAt(withD, i, oneOffs);
+    const floor   = A.floorMonths * essI;                                // emergency cover: essentials only (v2026.12.03.50)
     const cash    = liquid[i] || 0;
 
     const lev = _dcLoansVsAssets(withD, i, { '__dc__': dec.params });
@@ -14661,9 +14711,10 @@ function _dcGoalLumpCheck(d, A, L) {
   for (let i = l0; i >= 0 && i < (gi >= 0 ? gi : n); i += 12) {
     const normal = Math.max(1, (pr.totalExpense[i] || 0) - (L1[i] || 0));
     const cashIn = (liquid[i] || 0) - (liqInv[i] || 0), reserved = pre[Math.min(n, i + 13)] - pre[i + 1];
-    const a = cashIn - (A.downCashMonths || 2) * normal, b = (liquid[i] - reserved) - A.floorMonths * normal;
+    const ess = _essentialAt(pr, i, L1);
+    const a = cashIn - (A.downCashMonths || 2) * normal, b = (liquid[i] - reserved) - A.floorMonths * ess;
     const sl = Math.min(a, b);
-    if (sl < worst.slack) worst = { slack: sl, iso: pr.isos[i], cashIn, normal, liquid: liquid[i], reserved, test: a <= b ? 'cash in hand' : 'emergency cover' };
+    if (sl < worst.slack) worst = { slack: sl, iso: pr.isos[i], cashIn, normal, ess, liquid: liquid[i], reserved, test: a <= b ? 'cash in hand' : 'emergency cover' };
     if (d.params.goalMode !== 'lumpYearly') break;
   }
   const fi = _fiIndex(pr), fiAge = fi >= 0 ? _ageAtMonth(1, pr.isos[fi]) : null, fiOk = fiAge != null && fiAge <= (Number(state.p1RetireAge) || 60);
@@ -14703,7 +14754,7 @@ function _dcGoalLumpDetail(d) {
   <div class="card" data-goal-lump-checks style="margin-bottom:16px;">
     <div class="card-head">The money checks at ${fmt(mine)}${w.iso ? ' · tightest in ' + escapeHtml(w.iso) : ''}</div>
     ${line('Cash in hand after paying (keeps ' + (A.downCashMonths || 2) + ' months of spending: ' + _dcM((A.downCashMonths || 2) * (w.normal || 0)) + ')', _dcM(w.cashIn || 0), (w.cashIn || 0) >= (A.downCashMonths || 2) * (w.normal || 0))}
-    ${line('Emergency cover after one-offs due within 12 months (needs ' + A.floorMonths + ' months: ' + _dcM(A.floorMonths * (w.normal || 0)) + ')', _dcM((w.liquid || 0) - (w.reserved || 0)), ((w.liquid || 0) - (w.reserved || 0)) >= A.floorMonths * (w.normal || 0))}
+    ${line('Emergency cover after one-offs due within 12 months (needs ' + A.floorMonths + ' months of essentials: ' + _dcM(A.floorMonths * (w.ess || 0)) + ')', _dcM((w.liquid || 0) - (w.reserved || 0)), ((w.liquid || 0) - (w.reserved || 0)) >= A.floorMonths * (w.ess || 0))}
     ${line('Goal paid in full on the date', at && at.short > 0.5 ? 'short ' + _dcM(at.short) : 'yes ✓', !(at && at.short > 0.5))}
     ${line('Financial independence by ' + (state.p1RetireAge || 60), at && at.fiAge != null ? 'age ' + at.fiAge : 'not within your plan', !!(at && at.fiOk))}
   </div>`;
@@ -15847,7 +15898,7 @@ function _prepayCoverCheck(amount, ym, appetiteKey) {
   const liq = _dcLiquidSeries(p);
   let worst = null;
   for (let i = i0; i < Math.min(p.isos.length, i0 + 12); i++) {
-    const outflow = Math.max(1, (p.totalExpense[i] || 0) - (i === i0 ? amount : 0));
+    const outflow = Math.max(1, _essentialAt(p, i, null) - (i === i0 ? Math.min(amount, _essentialAt(p, i, null)) : 0));   // essentials only
     const slack = liq[i] - A.floorMonths * outflow;
     if (!worst || slack < worst.slack) worst = { iso: p.isos[i], slack, months: liq[i] / outflow };
   }
