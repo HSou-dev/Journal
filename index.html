@@ -2419,7 +2419,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.50';
+const APP_VERSION = '2026.12.03.51';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -4211,6 +4211,7 @@ function computeScenarioEffects(scenarios, monthsMeta, n, salaryGrowth, expenseG
         scenarioId: sc.id,
         scenarioName: sc.name || sc.type,
         scenarioType: sc.type,
+        params: sc.params,   // lets checks read a tested purchase's own settings (v2026.12.03.51)
         rows: scRows
       });
     }
@@ -11810,6 +11811,7 @@ function renderScenarioFields(sc) {
         <div class="field"><label>Loan rate (% p.a.)</label><input type="number" data-sc-param="loanRate" min="0" max="50" step="0.05" value="${((p.loanRate||0)*100).toFixed(2)}" data-emi-input data-emi-rate data-plain-number="1" /></div>
         <div class="field"><label>Interest rate</label><select data-sc-param="rateType"><option value="fixed" ${_purchaseRateType(p) === 'fixed' ? 'selected' : ''}>Fixed</option><option value="floating" ${_purchaseRateType(p) === 'floating' ? 'selected' : ''}>Floating</option></select></div>
         <div class="field"><label>Running costs a month <span class="opt">blank = estimated</span></label><input type="number" data-sc-param="runningMonthly" min="0" step="500" value="${p.runningMonthly !== undefined && p.runningMonthly !== '' && p.runningMonthly !== null ? p.runningMonthly : ''}" placeholder="≈ ${Math.round(_purchaseRunningMonthly(Object.assign({}, p, { runningMonthly: undefined })))}" /></div>
+        <div class="field"><label>Running costs essential? <span class="opt">the EMI always is</span></label><select data-sc-param="runningEssential"><option value="yes" ${(p.runningEssential || 'yes') !== 'no' ? 'selected' : ''}>Yes, essential</option><option value="no" ${p.runningEssential === 'no' ? 'selected' : ''}>No, could be cut</option></select></div>
       </div>
       ${(function(){
         const assetDefault = { house:true, land:true, car:false, other:false }[kindSel] || false;
@@ -11867,6 +11869,7 @@ function renderScenarioFields(sc) {
       <div id="scKidBands">${bandRows}</div>
       <div id="scKidPreview" style="margin-top:12px;padding:12px 14px;background:var(--accent-soft);border:1px solid var(--line);border-radius:10px;font-size:12.5px;"></div>
       <input type="hidden" data-sc-param="monthlyCost" value="0" />
+      <div class="field" style="max-width:320px;margin-top:10px;"><label>Essential? <span class="opt">counts in your emergency fund</span></label><select data-sc-param="essential"><option value="yes" ${(p.essential || 'yes') !== 'no' ? 'selected' : ''}>Yes, essential</option><option value="no" ${p.essential === 'no' ? 'selected' : ''}>No, could be cut</option></select></div>
       <div style="margin-top:10px;font-size:11.5px;color:var(--ink-muted);font-style:italic;font-family:'Fraunces',serif;">Costs apply by the child's age and grow yearly at your expense rate. Defaults are urban middle/upper-middle-class ballparks (private schooling) — adjust to your situation. After the last band's age, the cost stops.</div>`;
   }
   if (sc.type === 'goal') {
@@ -11920,6 +11923,7 @@ function renderScenarioFields(sc) {
         <div class="field"><label>Replaces a budget line?</label><select data-sc-param="replaceKey"><option value="" ${!p.replaceKey ? 'selected' : ''}>No, it is a new cost</option>${cats.map(c => `<option value="${escapeHtml(c.key)}" ${c.key === p.replaceKey ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}</select></div>
         <div class="field"><label>One-time costs <span class="opt">brokerage, setup</span></label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-sc-param="upfront" min="0" step="any" value="${p.upfront || 0}" /></div></div>
         <div class="field"><label>Refundable deposit <span class="opt">optional</span></label><div class="inline-prefix" data-prefix="${cur}"><input type="number" data-sc-param="deposit" min="0" step="any" value="${p.deposit || 0}" /></div></div>
+        <div class="field"><label>Essential? <span class="opt">counts in your emergency fund</span></label><select data-sc-param="essential"><option value="yes" ${(p.essential || 'yes') !== 'no' ? 'selected' : ''}>Yes, essential</option><option value="no" ${p.essential === 'no' ? 'selected' : ''}>No, could be cut</option></select></div>
         <div class="field"><label>Deposit back in <span class="opt">optional</span></label><input type="month" data-sc-param="depositBack" value="${p.depositBack || ''}" /></div>
       </div>
       <div style="margin-top:10px;font-size:11.5px;color:var(--ink-muted);font-style:italic;font-family:'Fraunces',serif;">The amount rises with your yearly expense increase. A deposit stays yours (counted in Net Worth) until it comes back; one-time costs are spent.</div>`;
@@ -13569,10 +13573,13 @@ function _essentialAt(proj, i, lumps) {
   const normal = Math.max(0, ((proj.totalExpense || [])[i] || 0) - ((lumps || [])[i] || 0));
   let nonEss = 0; const cats = getExpenseCats(), nonLabels = [];
   cats.forEach(c => { if (!_catEssential(c.key, c.label)) { nonEss += (((proj.expCategorySeries || {})[c.key] || [])[i] || 0); nonLabels.push(c.label); } });
-  (proj.scenarioBreakdowns || []).forEach(b => { const sc = (state.scenarios || []).find(x => x.id === b.scenarioId);
+  (proj.scenarioBreakdowns || []).forEach(b => {
+    const sc = (state.scenarios || []).find(x => x.id === b.scenarioId), type = b.scenarioType || (sc && sc.type), q = b.params || (sc && sc.params) || {};
     (b.rows || []).forEach(r => { if (r.kind !== 'expense' || r.lump || !r.values) return; const v = r.values[i] || 0; if (!v) return;
-      if (sc && sc.type === 'custom' && (r.recurring || /monthly|recurring/i.test(r.label || '')) && (sc.params || {}).monthlyEssential === 'no') nonEss += v;
-      else if (sc && sc.type === 'revise' && nonLabels.some(l => (r.label || '').indexOf(l) >= 0)) nonEss += v; }); });
+      if (type === 'custom' && (r.recurring || /monthly|recurring/i.test(r.label || '')) && q.monthlyEssential === 'no') nonEss += v;
+      else if ((type === 'kid' || type === 'monthlycost') && q.essential === 'no') nonEss += v;
+      else if (type === 'house' && r.label === 'Running costs' && q.runningEssential === 'no') nonEss += v;
+      else if (type === 'revise' && nonLabels.some(l => (r.label || '').indexOf(l) >= 0)) nonEss += v; }); });
   return Math.max(0, normal - nonEss);
 }
 function _dcLiquidSeries(proj) {
@@ -14123,6 +14130,7 @@ function _dcPaintEditor() {
     <div class="field"><label>Earliest month you'd consider</label><input type="month" data-dcp="month" value="${p.month||''}" /></div>
     <div class="field"><label>Interest rate</label><select data-dcp="rateType"><option value="fixed" ${_purchaseRateType(p) === 'fixed' ? 'selected' : ''}>Fixed</option><option value="floating" ${_purchaseRateType(p) === 'floating' ? 'selected' : ''}>Floating (tested at a higher rate)</option></select></div>
     <div class="field"><label>Running costs a month <span class="opt">blank = estimated</span></label><input type="number" data-dcp="runningMonthly" min="0" step="500" value="${p.runningMonthly !== undefined && p.runningMonthly !== '' && p.runningMonthly !== null ? p.runningMonthly : ''}" placeholder="≈ ${Math.round(_purchaseRunningMonthly(Object.assign({}, p, { runningMonthly: undefined })))} (today's money)" /></div>
+    <div class="field"><label>Running costs essential? <span class="opt">the EMI always is</span></label><select data-dcp="runningEssential"><option value="yes" ${(p.runningEssential || 'yes') !== 'no' ? 'selected' : ''}>Yes, essential</option><option value="no" ${p.runningEssential === 'no' ? 'selected' : ''}>No, could be cut</option></select></div>
     ${state.mode === 'partner' ? `<div class="field"><label>Contingency: who might stop earning? <span class="opt">for the sense check</span></label><select data-dcp="contWho"><option value="lower" ${!p.contWho || p.contWho === 'lower' ? 'selected' : ''}>Whoever earns less</option><option value="p1" ${p.contWho === 'p1' ? 'selected' : ''}>${escapeHtml(state.p1Name || 'Me')}</option><option value="p2" ${p.contWho === 'p2' ? 'selected' : ''}>${escapeHtml(state.p2Name || 'Partner')}</option></select></div>` : ''}
     ${kind === 'car' ? `<div class="field"><label>Fuel type</label><select data-dcp="fuel">${Object.keys(DC_FUEL).map(f => `<option value="${f}" ${f === (p.fuel || 'ev') ? 'selected' : ''}>${DC_FUEL[f].label}</option>`).join('')}</select></div>
     <div class="field"><label>Weekday driving <span class="opt">km a day (round trip) × days a week</span></label><div style="display:flex;gap:6px;"><input type="number" data-dcp="useDailyKm" min="0" step="5" value="${p.useDailyKm ?? DC_USAGE_DEFAULTS.useDailyKm}" /><input type="number" data-dcp="useDaysWeek" min="0" max="7" step="1" value="${p.useDaysWeek ?? DC_USAGE_DEFAULTS.useDaysWeek}" /></div></div>
@@ -14604,7 +14612,7 @@ function _dcTestBlock(k, w, A, at) {
 
 // ---- Questions linked to scenarios (v2026.12.01.04) -----------------------------------------
 // A purchase question reads its inputs from its scenario, so there is one copy of them.
-const _DC_PURCHASE_FIELDS = ['month','purchaseKind','cost','downMode','downPct','downAmount','loanYears','loanRate','rateType','runningMonthly','fuel','useDailyKm','useDaysWeek','useWeekendKm','useTripsYear','useTripKm','kmPerMonth'];
+const _DC_PURCHASE_FIELDS = ['month','purchaseKind','cost','downMode','downPct','downAmount','loanYears','loanRate','rateType','runningMonthly','runningEssential','fuel','useDailyKm','useDaysWeek','useWeekendKm','useTripsYear','useTripKm','kmPerMonth'];
 function _scLinkedQuestion(sc) { return (state.decisions || []).find(d => d.scenarioId === sc.id || (d.params && d.params.linkScenarioId === sc.id)) || null; }
 function _scInvestChange(sc) { return sc && sc.type === 'revise' ? ((sc.params || {}).changes || []).find(c => c && c.target === 'invest') : null; }
 function _scAskable(sc) { return !!sc && (sc.type === 'house' || sc.type === 'goal' || !!_scInvestChange(sc)); }
