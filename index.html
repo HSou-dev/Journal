@@ -2419,7 +2419,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.51';
+const APP_VERSION = '2026.12.03.52';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -13173,7 +13173,7 @@ function _dcBuildCostDetail(d) {
       <div style="font-size:12.5px;color:var(--ink-dim);margin-top:10px;line-height:1.6;">${limit}</div>
       <div style="margin-top:12px;">${mk}</div></div>
     ${mine}
-    <div style="font-size:11px;color:var(--ink-muted);line-height:1.55;">Judged against your plan with every switched-on scenario, over the 5 years from ${escapeHtml(res.label)}: money left over after this and every SIP stays above ${_dcM(A.minBuffer)}, and cash plus liquid investments cover ${A.floorMonths} months of normal spending. ${monthly ? 'The monthly amount rises with your yearly expense increase. ' : ''}A guide, not advice.</div>`;
+    <div style="font-size:11px;color:var(--ink-muted);line-height:1.55;">Judged against your plan with every switched-on scenario, over the 5 years from ${escapeHtml(res.label)}: money left over after this and every SIP stays above ${_dcM(A.minBuffer)}, and cash plus liquid investments cover ${A.floorMonths} months of essential spending (EMIs included). ${monthly ? 'The monthly amount rises with your yearly expense increase. ' : ''}A guide, not advice.</div>`;
 }
 
 // Largest SIP (step DC_INVEST_STEP) that passes both tests, by bisection: more SIP never adds cash.
@@ -13760,6 +13760,7 @@ function _evaluateDecisionAtRaw(dec, appetiteKey, monthIso) {
           scenAt: _dcScenAt(withD, i, '__dc__'),
           owed: lev.owed, assets: lev.assets, loanItems: lev.items, invs: lev.invs, cashAll: lev.cash, prop: lev.prop,
           runI, emiS, otherUp, floating: _dcFloatType === 'floating', stress: A.rateStress || 0,
+          essI, essCats: getExpenseCats().reduce((t, c) => t + (_catEssential(c.key, c.label) ? (((withD.expCategorySeries || {})[c.key] || [])[i] || 0) : 0), 0),
           reserved: _reserved12[i] || 0
         };
         if (k === 'goals') Object.assign(worst[k], { iso: _goalsRes.iso, label: _goalsRes.label || worst[k].label, goalItems: _goalsRes.goalItems || [], fiAge: _goalsRes.fiAge, fiIso: _goalsRes.fiIso, retireAge: _goalsRes.retireAge, fiOk: _goalsRes.fiOk, noGoals: !!_goalsRes.none });
@@ -14081,7 +14082,7 @@ function _dcPaintEditor() {
       <div style="font-size:11px;color:var(--ink-muted);margin-top:6px;line-height:1.55;">${rulesFn(DECISION_APPETITES[_dcDraft.appetite])}</div>
     </div>`;
   if (kind === 'monthly' || kind === 'oneoff') {
-    const costRules = A => `Over 5 years from the start: money left over after this and every SIP stays above ${_dcM(A.minBuffer)}, and cash plus liquid investments cover ${A.floorMonths} months of normal spending.`;
+    const costRules = A => `Over 5 years from the start: money left over after this and every SIP stays above ${_dcM(A.minBuffer)}, and cash plus liquid investments cover ${A.floorMonths} months of essential spending (EMIs included).`;
     const cats = getExpenseCats();
     document.getElementById('dcEditFields').innerHTML = kindButtons + (kind === 'monthly' ? `
     <div class="field"><label>What kind of cost?</label><select data-dcp="preset">${Object.keys(DC_COST_PRESETS).map(k => `<option value="${k}" ${k === (p.preset || 'other') ? 'selected' : ''}>${DC_COST_PRESETS[k].label}</option>`).join('')}</select></div>
@@ -14580,14 +14581,15 @@ function _dcTestBlock(k, w, A, at) {
          + line('Floor you set', '− ' + _dcM(A.minBuffer))
          + line(pass?'Room to spare':'Short by', _dcM(Math.abs(w.slack)), {rule:true,bold:true,col:pass?'var(--accent-bright)':'var(--red)'});
   } else {
-    rule = `Your liquid money should still cover ${A.floorMonths} months of normal running costs. One-off lumps such as a deposit or a holiday are counted here, where they belong, rather than in the monthly tests.`;
-    body = line('Normal running cost, that month', _dcM(w.outflow), {bold:true})
-         + line('household bills', _dcM(w.household), {sub:true,tight:true})
-         + line('existing EMIs', _dcM(w.baseEmis), {sub:true,tight:true})
-         + ((w.scenAt && w.scenAt.length)
-              ? w.scenAt.map(x => line(escapeHtml(x.name) + (x.startsIso ? ' <span style="opacity:.7;">(from ' + x.startsIso + ')</span>' : ''), _dcM(x.amount), {sub:true,tight:true})).join('')
-              : (w.otherScen ? line('from your assumptions', _dcM(w.otherScen), {sub:true,tight:true}) : ''))
-         + line('this decision\u2019s EMI', _dcM(at.emi), {sub:true,tight:true})
+    // v2026.12.03.52: described the way it is checked: months of ESSENTIAL spending, EMIs included
+    const _ess = w.essI != null ? w.essI : w.outflow, _cats = w.essCats || 0, _base = w.baseEmis || 0, _this = (at.emi || 0) + (w.runI || 0);
+    const _other = Math.max(0, _ess - _cats - _base - _this);
+    rule = `Your liquid money should still cover ${A.floorMonths} months of essential spending: EMIs included; shopping, dining and other non-essentials left out. One-off lumps due in the next 12 months are set aside first.`;
+    body = line('Essential spending, that month', _dcM(_ess), {bold:true})
+         + line('essential household bills', _dcM(_cats), {sub:true,tight:true})
+         + line('existing EMIs', _dcM(_base), {sub:true,tight:true})
+         + (_other > 0.5 ? line('other essential commitments (child, parent support, plan changes)', _dcM(_other), {sub:true,tight:true}) : '')
+         + line('this decision\u2019s EMI and running costs', _dcM(_this), {sub:true,tight:true})
          + line('Cover needed (' + A.floorMonths + ' months)', _dcM(w.floor))
          + line('Liquid money you\u2019d have', _dcM(w.cash), {bold:true})
          + line('cash and savings', _dcM(w.cashOnly), {sub:true,tight:true})
