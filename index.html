@@ -2417,7 +2417,7 @@ let wizardWired = false;
 // (e.g. on the same GitHub Pages site or in the repo's gh-pages branch). The file
 // must contain {"version":"x.y.z"}. If the fetched version differs from APP_VERSION,
 // the user will see an update banner with a one-tap refresh that busts the browser cache.
-const APP_VERSION = '2026.12.03.48';
+const APP_VERSION = '2026.12.03.49';
 const AUTO_UPDATE_URL = 'version.json';   // resolved relative to the page's URL
 const AUTO_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // re-check every 5 min while open
 
@@ -17318,12 +17318,13 @@ document.addEventListener('keydown', (e) => {
   function renderAdjustmentsHistory() {
     const wrap = document.getElementById('adjustmentsList');
     if (!wrap) return;
-    const _curYM = (() => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0'); })();
+    // v2026.12.03.49: the month you are viewing in the Journal, not always the current month
+    const _curYM = (typeof _journalMonth !== 'undefined' && _journalMonth) ? _journalMonth : (() => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0'); })();
     const adjs = (state.transactions || [])
       .filter(t => t && t.type === 'adjustment' && (t.date || '').slice(0,7) === _curYM)
       .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     if (adjs.length === 0) {
-      wrap.innerHTML = '<div class="tx-empty">No adjustments this month. Use <strong>± Adjust</strong> above to reconcile a balance.</div>';
+      wrap.innerHTML = '<div class="tx-empty">No adjustments in ' + escapeHtml(_emiFmtYM ? _emiFmtYM(_curYM) : _curYM) + '. Use <strong>± Adjust</strong> above to reconcile a balance.</div>';
       return;
     }
     wrap.innerHTML = adjs.map(tx => {
@@ -17791,16 +17792,16 @@ document.addEventListener('keydown', (e) => {
   if (jPrev) jPrev.addEventListener('click', () => {
     if (!_journalMonth) _journalMonth = currentCalendarMonth();
     _journalMonth = shiftMonth(_journalMonth, -1);
-    renderRecentTx();
+    renderRecentTx(); renderAdjustmentsHistory();
   });
   if (jNext) jNext.addEventListener('click', () => {
     if (!_journalMonth) _journalMonth = currentCalendarMonth();
     _journalMonth = shiftMonth(_journalMonth, +1);
-    renderRecentTx();
+    renderRecentTx(); renderAdjustmentsHistory();
   });
   if (jToday) jToday.addEventListener('click', () => {
     _journalMonth = currentCalendarMonth();
-    renderRecentTx();
+    renderRecentTx(); renderAdjustmentsHistory();
   });
   const closeBtn = document.getElementById('txModalClose');
   const cancelBtn = document.getElementById('txCancelBtn');
